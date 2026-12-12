@@ -99,7 +99,7 @@ object FilenameParser {
             .replace(junkRe, " ")
             .replace(Regex("""\s+-\s*$"""), "")
             .replace(Regex("""\s+"""), " ")
-            .trim(' ', '-', '.', '_', ',')
+            .trim(' ', '-', '.', '_', ',', '(', '[', '{')
 
         if (title.isBlank() && folderName != null) {
             val fp = parse(folderName + ".x")
