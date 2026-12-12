@@ -339,7 +339,7 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
 
     fun seekTo(ms: Long) { player.seekTo(ms.coerceAtLeast(0)); position = ms }
 
-    fun setSpeed(s: Float) {
+    fun changeSpeed(s: Float) {
         speed = s
         player.setPlaybackSpeed(s)
         current?.let { f -> lib.setFileSettings(f.id) { it.copy(speed = s) } }

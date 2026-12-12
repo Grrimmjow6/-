@@ -346,7 +346,7 @@ private fun SpeedPanel(c: PlayerController, first: FocusRequester) {
     val speeds = listOf(0.5f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f)
     PanelList {
         items(speeds) { s ->
-            OptionRow(if (s == 1f) "عادي" else "×$s", selected = c.speed == s, modifier = if (s == c.speed) Modifier.focusRequester(first) else Modifier) { c.setSpeed(s) }
+            OptionRow(if (s == 1f) "عادي" else "×$s", selected = c.speed == s, modifier = if (s == c.speed) Modifier.focusRequester(first) else Modifier) { c.changeSpeed(s) }
         }
     }
 }
