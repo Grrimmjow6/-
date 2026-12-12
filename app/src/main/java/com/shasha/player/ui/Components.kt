@@ -1,5 +1,8 @@
 package com.shasha.player.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -108,7 +111,7 @@ fun PosterCard(
                 Modifier.align(Alignment.TopStart).padding(6.dp).background(C.Accent, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)
             )
             if (watched) Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).background(C.Good, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(androidx.compose.material.icons.Icons.Filled.Check, null, Modifier.size(15.dp), tint = Color.Black)
+                Icon(Icons.Filled.Check, null, Modifier.size(15.dp), tint = Color.Black)
             }
             if (progress > 0.01f) ProgressLine(progress, Modifier.align(Alignment.BottomCenter))
         }
@@ -136,10 +139,10 @@ fun WideCard(
             if (image != null) AsyncImage(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)), startY = 120f)))
             if (focused) Box(Modifier.align(Alignment.Center).size(48.dp).background(C.Accent.copy(alpha = 0.92f), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(30.dp))
+                Icon(Icons.Filled.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(30.dp))
             }
             if (watched) Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(22.dp).background(C.Good, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(androidx.compose.material.icons.Icons.Filled.Check, null, Modifier.size(15.dp), tint = Color.Black)
+                Icon(Icons.Filled.Check, null, Modifier.size(15.dp), tint = Color.Black)
             }
             if (progress > 0.01f) ProgressLine(progress, Modifier.align(Alignment.BottomCenter))
         }
@@ -224,7 +227,7 @@ fun OptionRow(
                 Text(value, T.bodyStrong.copy(color = if (focused) Color.Black else C.Accent2))
                 if (onRight != null) Text(" ›", T.bodyStrong.copy(color = if (focused) Color.Black else C.TextFaint))
             }
-            if (selected && value == null) Icon(androidx.compose.material.icons.Icons.Filled.Check, null, tint = fg, modifier = Modifier.size(20.dp))
+            if (selected && value == null) Icon(Icons.Filled.Check, null, tint = fg, modifier = Modifier.size(20.dp))
         }
     }
 }
