@@ -53,7 +53,7 @@ object SmbManager {
         return contexts.getOrPut(key) {
             val user = server?.user?.ifBlank { null }
             val auth = if (user == null) NtlmPasswordAuthenticator(NtlmPasswordAuthenticator.AuthenticationType.GUEST)
-            else NtlmPasswordAuthenticator(server.domain.ifBlank { null }, user, server.pass)
+            else NtlmPasswordAuthenticator(server!!.domain.ifBlank { null }, user, server.pass)
             baseContext().withCredentials(auth)
         }
     }

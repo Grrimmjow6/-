@@ -67,3 +67,22 @@ fun ShashaTheme(rtl: Boolean = true, content: @Composable () -> Unit) {
         }
     }
 }
+
+/** Text with the style as second positional argument (project-wide convention). */
+@Composable
+fun Text(
+    text: String,
+    style: TextStyle = T.body,
+    modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: androidx.compose.ui.text.style.TextOverflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+    textAlign: androidx.compose.ui.text.style.TextAlign? = null,
+) {
+    androidx.compose.material3.Text(
+        text = text,
+        modifier = modifier,
+        style = if (textAlign != null) style.copy(textAlign = textAlign) else style,
+        maxLines = maxLines,
+        overflow = overflow,
+    )
+}
