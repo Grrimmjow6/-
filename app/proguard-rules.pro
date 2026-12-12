@@ -1,0 +1,10 @@
+-dontobfuscate
+-ignorewarnings
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keep class com.shasha.player.** { *; }
+-keep class jcifs.** { *; }
+-keep class org.bouncycastle.** { *; }
+-keep class io.github.anilbeesetti.** { *; }
+-keep class androidx.media3.decoder.** { *; }
+-keep class org.mozilla.universalchardet.** { *; }
+-keepclassmembers class * implements java.io.Serializable { *; }
