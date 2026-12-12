@@ -224,7 +224,7 @@ object SubtitleParser {
         return parseTime(s)
     }
 
-    private val tagRe = Regex("""\{[^}]*}|<[^>]+>""")
+    private val tagRe = Regex("""\{[^}]*\}|<[^>]+>""")
     fun cleanTags(t: String): String = t.replace(tagRe, "")
         .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
         .lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")

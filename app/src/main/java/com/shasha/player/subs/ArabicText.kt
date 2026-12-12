@@ -9,7 +9,7 @@ package com.shasha.player.subs
 object ArabicText {
     private const val RLE = '\u202B'
     private const val RLM = '\u200F'
-    private val leadPunct = Regex("""^([\s.,!?؟،؛:…]+)(.*\p{InArabic}.*)$""")
+    private val leadPunct = Regex("""^([\s.,!?؟،؛:…]+)(.*[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF].*)$""")
 
     fun isArabic(s: String): Boolean {
         var ar = 0; var lat = 0
@@ -33,7 +33,7 @@ object ArabicText {
         return RLM + l
     }
 
-    private val hiRe = Regex("""\[[^\]]*]|\([^)]*\)|♪[^♪]*♪|^[A-Z][A-Z ]+:\s*""")
+    private val hiRe = Regex("""\[[^\]]*\]|\([^)]*\)|♪[^♪]*♪|^[A-Z][A-Z ]+:\s*""")
 
     fun process(text: String, fixRtl: Boolean, removeHi: Boolean): String {
         var t = text

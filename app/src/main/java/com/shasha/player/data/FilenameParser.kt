@@ -23,9 +23,9 @@ object FilenameParser {
     private val epWordRe = Regex("""(?i)\b(?:episode|ep|e|الحلقة|حلقة)[ ._-]?(\d{1,4})\b""")
     private val animeDashEpRe = Regex("""\s-\s(\d{1,4})(?:v\d)?(?:\s|$|\[|\()""")
     private val yearRe = Regex("""(?<![0-9])(19[2-9]\d|20[0-4]\d)(?![0-9])""")
-    private val bracketRe = Regex("""\[[^\]]*]|\{[^}]*}""")
+    private val bracketRe = Regex("""\[[^\]]*\]|\{[^}]*\}""")
     private val parenRe = Regex("""\(([^)]*)\)""")
-    private val groupRe = Regex("""^\[([^\]]+)]""")
+    private val groupRe = Regex("""^\[([^\]]+)\]""")
     private val junkRe = Regex(
         """(?i)\b(proper|repack|extended|unrated|directors?\.?cut|remastered|imax|internal|limited|multi|dual|audio|subbed|dubbed|arabic|ara|eng|english|hindi|complete|hc|dts|ddp?5\.1|dd5\.1|aac(2\.0)?|ac3|atmos|truehd|5\.1|7\.1|2\.0|10bit|8bit|hevc|x265|x264|yify|yts|rarbg|psa|pahe|mkvcage|egybest|mycima|akwam|cimaclub|shahid)\b"""
     )
@@ -36,7 +36,7 @@ object FilenameParser {
     fun parse(fileName: String, folderName: String? = null): ParsedName {
         var base = fileName.substringBeforeLast('.')
         val group = groupRe.find(base)?.groupValues?.get(1)
-        val looksAnime = group != null || Regex("""\[[0-9A-Fa-f]{8}]""").containsMatchIn(base)
+        val looksAnime = group != null || Regex("""\[[0-9A-Fa-f]{8}\]""").containsMatchIn(base)
 
         val resolution = resRe.find(base)?.value?.lowercase()?.let { if (it == "4k" || it == "uhd") "2160p" else it }
         val source = srcRe.find(base)?.value

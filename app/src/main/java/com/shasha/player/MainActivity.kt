@@ -68,6 +68,8 @@ class MainActivity : ComponentActivity() {
                     Scanner.scanAll(activity.applicationContext, lib) { lib.scanStatus.value = it }
                     ShashaApp.prefs.lastScan = System.currentTimeMillis()
                     ShashaApp.metadata.identifyAll { lib.scanStatus.value = it }
+                } catch (t: Throwable) {
+                    android.util.Log.e("Shasha", "scan failed", t)
                 } finally {
                     lib.scanning.value = false
                     lib.scanStatus.value = ""
