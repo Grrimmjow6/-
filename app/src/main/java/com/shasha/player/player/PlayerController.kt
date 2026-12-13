@@ -795,6 +795,12 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
 
     private var enhanceJob: Job? = null
 
+    /** For step-by-step adjustments: rebuild once the user stops pressing. */
+    fun applyEnhancementSoon() {
+        enhanceJob?.cancel()
+        enhanceJob = scope.launch { kotlinx.coroutines.delay(700); applyEnhancement() }
+    }
+
 
     /** Re-open the current file at the same position (player rebuilt if needed, per-file settings restored). */
     fun reopenKeepingPosition() {
