@@ -79,6 +79,19 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
     private lateinit var trackSelector: DefaultTrackSelector
     var playerGen by mutableIntStateOf(0); private set
     private var effectsApplied by mutableStateOf(false)
+    var upscaled4k by mutableStateOf(false); private set
+    private var fpsWatch: Job? = null
+
+    init {
+        // 4K upscaling only helps on a 4K panel
+        try {
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+            val d = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            val modes = d?.supportedModes.orEmpty()
+            val hgt = modes.maxOfOrNull { minOf(it.physicalWidth, it.physicalHeight) } ?: d?.mode?.let { minOf(it.physicalWidth, it.physicalHeight) }
+            if (hgt != null && hgt > 0) VideoEnhance.displayHeight = hgt
+        } catch (_: Exception) {}
+    }
     private var fxKey = ""                         // enhancement config baked into the current player
     private val fxBlocked = HashSet<String>()      // files where enhancement failed on this device
     private lateinit var msf: DefaultMediaSourceFactory
@@ -194,6 +207,7 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
             )
         renderers.setEnableDecoderFallback(true)
         effectsApplied = fx.isNotEmpty()
+        upscaled4k = fx.any { it is VideoEnhance.UpscaleEffect }
         trackSelector = DefaultTrackSelector(context)
         trackSelector.setParameters(
             trackSelector.buildUponParameters()
@@ -361,6 +375,7 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
         val resume = startAt ?: if (prefs.resumePlayback) lib.watch(file.id)?.takeIf { !it.finished }?.positionMs ?: 0 else 0
         if (resume > 5000) { player.seekTo(resume); showToast("استئناف من ${com.shasha.player.ui.formatTime(resume)}") }
         player.playWhenReady = true
+        watch4k()
 
         // subtitles: remembered choice > sibling file > embedded > online
         scope.launch {
@@ -789,11 +804,36 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
 
     fun applyEnhancement() {
         enhanceJob?.cancel()
+        VideoEnhance.limit4k = false
         current?.let { fxBlocked.remove(it.id) }
         reopenKeepingPosition()
     }
 
     private var enhanceJob: Job? = null
+
+    /** 4K output is heavy: if the TV keeps dropping frames, fall back to 1080p for this session. */
+    private fun watch4k() {
+        fpsWatch?.cancel()
+        if (!upscaled4k) return
+        fpsWatch = scope.launch {
+            kotlinx.coroutines.delay(8000)                // let playback settle
+            var last = droppedFrames
+            var bad = 0
+            while (upscaled4k) {
+                kotlinx.coroutines.delay(5000)
+                val d = droppedFrames - last; last = droppedFrames
+                if (::player.isInitialized && player.isPlaying) {
+                    bad = if (d > 12) bad + 1 else 0      // ~10% of frames lost over 5 s
+                    if (bad >= 2) {
+                        VideoEnhance.limit4k = true
+                        showToast("التلفزيون ما لحق على رفع 4K — تم التحويل إلى 1080p للحفاظ على سلاسة الصورة")
+                        reopenKeepingPosition()
+                        return@launch
+                    }
+                }
+            }
+        }
+    }
 
     /** For step-by-step adjustments: rebuild once the user stops pressing. */
     fun applyEnhancementSoon() {
