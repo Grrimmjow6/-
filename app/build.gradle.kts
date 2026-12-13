@@ -17,13 +17,22 @@ android {
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
 
+    val ksPath = System.getenv("SHASHA_KEYSTORE")
+    signingConfigs {
+        if (ksPath != null && file(ksPath).exists()) create("shasha") {
+            storeFile = file(ksPath)
+            storePassword = "shasha-key"
+            keyAlias = "shasha"
+            keyPassword = "shasha-key"
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Sideloaded personal app: sign release with the debug key so it installs directly.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("shasha") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {

@@ -21,8 +21,16 @@ jobs:
       # keep the same signing key between builds, so updates install over the old version
       - uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: shasha-signing-key-v1
+          path: ~/.shasha-key
+          key: shasha-signing-key-v2
+      - name: Signing key
+        run: |
+          mkdir -p ~/.shasha-key
+          if [ ! -f ~/.shasha-key/release.jks ]; then
+            keytool -genkeypair -keystore ~/.shasha-key/release.jks -alias shasha -keyalg RSA -keysize 2048 \
+              -validity 36500 -storepass shasha-key -keypass shasha-key -dname "CN=Shasha"
+          fi
+          echo "SHASHA_KEYSTORE=$HOME/.shasha-key/release.jks" >> "$GITHUB_ENV"
       - name: Build
         run: |
           chmod +x gradlew
