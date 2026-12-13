@@ -23,6 +23,7 @@ class ShashaApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        CrashLog.install(this)
         prefs = Prefs(this)
         library = LibraryRepository(this, appScope)
         SmbManager.init(library)

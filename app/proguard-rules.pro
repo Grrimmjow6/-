@@ -8,3 +8,5 @@
 -keep class androidx.media3.decoder.** { *; }
 -keep class org.mozilla.universalchardet.** { *; }
 -keepclassmembers class * implements java.io.Serializable { *; }
+-keep class androidx.media3.effect.** { *; }
+-keep class androidx.media3.common.util.GlProgram { *; }

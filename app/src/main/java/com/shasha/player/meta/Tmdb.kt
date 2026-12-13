@@ -34,7 +34,7 @@ class Tmdb(private val key: String, private val lang: String) {
         return Http.json.parseToJsonElement(Http.get(url, headers)).jsonObject
     }
 
-    data class Hit(val id: Int, val isShow: Boolean, val title: String, val year: Int?, val poster: String?, val overview: String, val popularity: Double, val originalLang: String?)
+    data class Hit(val id: Int, val isShow: Boolean, val title: String, val year: Int?, val poster: String?, val overview: String, val popularity: Double, val originalLang: String?, val original: String = "")
 
     suspend fun search(query: String, year: Int?, isShow: Boolean?): List<Hit> {
         val out = ArrayList<Hit>()
@@ -48,7 +48,8 @@ class Tmdb(private val key: String, private val lang: String) {
                     o.int("id") ?: return@forEach, show,
                     o.str(if (show) "name" else "title") ?: "", date?.take(4)?.toIntOrNull(),
                     o.str("poster_path")?.let { img(it, "w342") }, o.str("overview") ?: "",
-                    o.dbl("popularity") ?: 0.0, o.str("original_language")
+                    o.dbl("popularity") ?: 0.0, o.str("original_language"),
+                    o.str(if (show) "original_name" else "original_title") ?: "",
                 )
             }
         }
@@ -59,6 +60,17 @@ class Tmdb(private val key: String, private val lang: String) {
         }
         return out
     }
+
+    /** TMDB id for an IMDb id (tt…): exact match, used to upgrade IMDb-only entries. */
+    suspend fun findByImdb(imdbId: String): Pair<Int, Boolean>? {
+        val r = call("/find/$imdbId", "external_source=imdb_id")
+        r.arr("movie_results")?.firstOrNull()?.jsonObject?.int("id")?.let { return it to false }
+        r.arr("tv_results")?.firstOrNull()?.jsonObject?.int("id")?.let { return it to true }
+        return null
+    }
+
+    /** Throws with a readable message if the key does not work. */
+    suspend fun test() { call("/configuration") }
 
     suspend fun details(id: Int, isShow: Boolean): Meta {
         val path = if (isShow) "/tv/$id" else "/movie/$id"

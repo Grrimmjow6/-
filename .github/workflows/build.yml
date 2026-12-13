@@ -18,6 +18,11 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      # keep the same signing key between builds, so updates install over the old version
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: shasha-signing-key-v1
       - name: Build
         run: |
           chmod +x gradlew

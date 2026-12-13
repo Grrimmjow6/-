@@ -36,15 +36,22 @@ object VideoEnhance {
         Preset("سينمائي", 25, -3, 8, -4, true, 0),
         Preset("أنمي", 45, 0, 6, 12, true, 0),
         Preset("تحسين جودة منخفضة (رفع 1080p)", 70, 0, 6, 6, true, 1),
-        Preset("رفع إلى 4K + وضوح", 60, 0, 4, 4, false, 2),
+        Preset("رفع إلى 1080p + وضوح قوي", 60, 0, 4, 4, false, 1),
         Preset("مخصص", -1, 0, 0, 0, false, 0),
     )
 
     fun isActive(p: Prefs): Boolean = p.enhancePreset != 0
 
-    fun effects(p: Prefs, videoHeight: Int): List<Effect> {
+    private data class Cfg(val sharp: Int, val bright: Int, val con: Int, val sat: Int, val deband: Boolean, val upscaleTo: Int)
+
+    /**
+     * What will actually be applied to a video of [videoHeight] lines.
+     * GPU processing is skipped for HDR (would break HDR output) and above 1080p (too heavy for TV GPUs;
+     * the TV's own scaler already handles 4K).
+     */
+    private fun cfg(p: Prefs, videoHeight: Int, hdr: Boolean): Cfg? {
+        if (p.enhancePreset == 0 || hdr || videoHeight > 1088) return null
         val preset = presets.getOrElse(p.enhancePreset) { presets[0] }
-        if (p.enhancePreset == 0) return emptyList()
         val custom = preset.sharp < 0
         val sharp = if (custom) p.sharpness else preset.sharp
         val bright = if (custom) p.brightness else preset.bright
@@ -53,14 +60,23 @@ object VideoEnhance {
         val deband = if (custom) p.deband else preset.deband
         val up = if (custom) p.upscale else preset.upscale
 
+        val upTo = if (up > 0 && videoHeight in 1 until 1000) 1080 else 0
+        val c = Cfg(sharp.coerceIn(0, 100), bright.coerceIn(-50, 50), con.coerceIn(-50, 50), sat.coerceIn(-100, 100), deband, upTo)
+        return if (c.sharp == 0 && c.bright == 0 && c.con == 0 && c.sat == 0 && !c.deband && c.upscaleTo == 0) null else c
+    }
+
+    /** Identifies the effect chain; "" = no processing. The player is rebuilt only when this changes. */
+    fun key(p: Prefs, videoHeight: Int, hdr: Boolean): String = cfg(p, videoHeight, hdr)?.toString() ?: ""
+
+    fun effects(p: Prefs, videoHeight: Int, hdr: Boolean): List<Effect> {
+        val c = cfg(p, videoHeight, hdr) ?: return emptyList()
         val list = ArrayList<Effect>()
-        if (deband) list += DebandEffect(1f)
-        val targetH = when (up) { 1 -> 1080; 2 -> 2160; else -> 0 }
-        if (targetH > 0 && videoHeight in 1 until targetH) list += Presentation.createForHeight(targetH)
-        if (sharp > 0) list += SharpenEffect(sharp / 100f)
-        if (bright != 0) list += Brightness(bright / 100f)
-        if (con != 0) list += Contrast(con / 100f)
-        if (sat != 0) list += HslAdjustment.Builder().adjustSaturation(sat.toFloat()).build()
+        if (c.deband) list += DebandEffect(1f)
+        if (c.upscaleTo > 0) list += Presentation.createForHeight(c.upscaleTo)
+        if (c.sharp > 0) list += SharpenEffect(c.sharp / 100f)
+        if (c.bright != 0) list += Brightness(c.bright / 100f)
+        if (c.con != 0) list += Contrast(c.con / 100f)
+        if (c.sat != 0) list += HslAdjustment.Builder().adjustSaturation(c.sat.toFloat()).build()
         return list
     }
 
@@ -75,7 +91,11 @@ void main() {
 
     /** AMD FidelityFX CAS (simplified, single pass). */
     private const val CAS_FRAGMENT = """
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 uniform sampler2D uTexSampler;
 uniform vec2 uTexel;
 uniform float uSharpness;
@@ -111,7 +131,11 @@ void main() {
 
     /** Simple gradient debanding: blend with neighbourhood average where differences are tiny + dither. */
     private const val DEBAND_FRAGMENT = """
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 uniform sampler2D uTexSampler;
 uniform vec2 uTexel;
 uniform float uStrength;

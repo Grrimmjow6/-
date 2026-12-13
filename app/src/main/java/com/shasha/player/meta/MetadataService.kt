@@ -35,7 +35,7 @@ class MetadataService(private val context: Context, private val prefs: Prefs, pr
                 if (k.first.isBlank()) continue
                 progress("تعريف ${list.first().parsed.title} ($i/${groups.size})")
                 try {
-                    val meta = resolve(list.first().parsed) ?: continue
+                    val meta = resolve(list.first().parsed, list.first().folder) ?: continue
                     library.putMeta(meta)
                     val ids = list.map { it.id }.toSet()
                     library.update { db -> db.copy(files = db.files.map { if (it.id in ids) it.copy(metaKey = meta.key) else it }) }
@@ -43,6 +43,20 @@ class MetadataService(private val context: Context, private val prefs: Prefs, pr
                 } catch (e: Exception) {
                     Log.w("Meta", "identify failed for ${k.first}", e)
                 }
+            }
+            // entries found without a TMDB key: upgrade them now that a key is set (Arabic titles, richer data)
+            if (tmdb() != null) {
+                val imdbMetas = library.db.value.metas.values.filter { it.key.startsWith("imdb:") && it.imdbId != null }
+                for (m in imdbMetas) try {
+                    val files = library.db.value.files.filter { it.metaKey == m.key && !it.manual }
+                    if (files.isEmpty()) continue
+                    val (id, show) = tmdb()!!.findByImdb(m.imdbId!!) ?: continue
+                    val meta = tmdb()!!.details(id, show)
+                    library.putMeta(meta)
+                    val ids = files.map { it.id }.toSet()
+                    library.update { db -> db.copy(files = db.files.map { if (it.id in ids) it.copy(metaKey = meta.key) else it }) }
+                    if (meta.isShow) loadEpisodesFor(meta.key)
+                } catch (e: Exception) { Log.w("Meta", "upgrade ${m.key}", e) }
             }
             // refresh shows whose episodes are missing
             library.db.value.metas.values.filter { it.isShow && it.episodes.isEmpty() }.forEach {
@@ -61,43 +75,88 @@ class MetadataService(private val context: Context, private val prefs: Prefs, pr
         return (j + starts).coerceAtMost(0.99)
     }
 
-    private suspend fun resolve(p: ParsedName): Meta? {
+    private val genericName = Regex("""(?i)^(video|movie|film|episode|untitled|new|clip|vid|\d+)$""")
+
+    /** Title variants to try, best first. `strict` ones need a close name match to be accepted. */
+    private fun queries(p: ParsedName, folder: String?): List<Pair<String, Boolean>> {
+        val out = ArrayList<Pair<String, Boolean>>()
+        val seen = HashSet<String>()
+        fun add(q: String, strict: Boolean) {
+            val t = q.trim(); val n = FilenameParser.normalize(t)
+            if (n.length >= 2 && seen.add(n)) out += t to strict
+        }
+        val t = p.title
+        val words = t.split(' ').filter { it.isNotBlank() }
+        if (t.isNotBlank() && !genericName.matches(t)) add(t, false)
+        val latin = words.filter { w -> w.any { it in 'a'..'z' || it in 'A'..'Z' } }
+        val arabic = words.filter { w -> w.any { it in '\u0600'..'\u06FF' } }
+        if (latin.isNotEmpty() && arabic.isNotEmpty()) { add(latin.joinToString(" "), false); add(arabic.joinToString(" "), true) }
+        if (words.size >= 3) add(words.drop(1).joinToString(" "), true)               // leading site / group name
+        for (k in words.size - 1 downTo maxOf(2, words.size - 3)) add(words.take(k).joinToString(" "), true)  // trailing junk
+        if (!folder.isNullOrBlank() && (out.isEmpty() || t.length < 3 || genericName.matches(t))) {
+            val fp = FilenameParser.parse(folder.trimEnd('/').substringAfterLast('/') + ".mkv")
+            add(fp.title, out.isNotEmpty())
+        }
+        return out
+    }
+
+    private fun accept(sim: Double, strict: Boolean, yearMatch: Boolean, hits: Int): Boolean =
+        if (strict) sim >= 0.6 || (yearMatch && sim >= 0.4)
+        else sim >= 0.25 || yearMatch || hits <= 2
+
+    private suspend fun resolve(p: ParsedName, folder: String?): Meta? {
         val t = tmdb()
         val title = p.title
         if (p.isAnime && prefs.useAniList) {
-            val tm = t?.let { bestTmdb(it, title, p.year, p.isShow) }
+            val tm = t?.let { try { bestTmdb(it, title, p.year, p.isShow, false) } catch (e: Exception) { null } }
             if (tm != null) return tm
-            val ani = AniList.search(title).maxByOrNull { similarity(title, it.romaji ?: "") .coerceAtLeast(similarity(title, it.english ?: "")) }
-                ?: return null
-            // Try TMDB with the english title for richer episode data
-            if (t != null) {
-                val eng = ani.english ?: ani.romaji
-                if (eng != null) bestTmdb(t, eng, ani.year, ani.format != "MOVIE")?.let { return it.copy(isAnime = true) }
+            val ani = try { AniList.search(title) } catch (e: Exception) { emptyList() }
+                .maxByOrNull { similarity(title, it.romaji ?: "").coerceAtLeast(similarity(title, it.english ?: "")) }
+            if (ani != null) {
+                if (t != null) {
+                    val eng = ani.english ?: ani.romaji
+                    if (eng != null) try { bestTmdb(t, eng, ani.year, ani.format != "MOVIE", false)?.let { return it.copy(isAnime = true) } } catch (_: Exception) {}
+                }
+                return AniList.details(ani.id)
             }
-            return AniList.details(ani.id)
         }
-        if (t != null) {
-            bestTmdb(t, title, p.year, if (p.isShow) true else null)?.let { return it }
+        val qs = queries(p, folder)
+        val kind = if (p.isShow) true else null
+        if (t != null) for ((q, strict) in qs) {
+            try { bestTmdb(t, q, p.year, kind, strict)?.let { return it } } catch (e: Exception) { Log.w("Meta", "tmdb '$q'", e); break }
         }
         if (p.isShow) {
-            TvMaze.find(title)?.let { return it }
-            if (prefs.useAniList) AniList.search(title).firstOrNull()?.let { if (similarity(title, it.romaji ?: it.title) > 0.6) return AniList.details(it.id) }
+            try { TvMaze.find(title)?.let { return it } } catch (_: Exception) {}
+            if (prefs.useAniList) try { AniList.search(title).firstOrNull()?.let { if (similarity(title, it.romaji ?: it.title) > 0.6) return AniList.details(it.id) } } catch (_: Exception) {}
+        }
+        // no TMDB key / nothing found there: key-less IMDb based catalogue
+        for ((q, strict) in qs) {
+            try { bestCinemeta(q, p.year, kind, strict)?.let { return it } } catch (e: Exception) { Log.w("Meta", "cinemeta '$q'", e) }
         }
         return null
     }
 
-    private suspend fun bestTmdb(t: Tmdb, title: String, year: Int?, isShow: Boolean?): Meta? {
+    private suspend fun bestTmdb(t: Tmdb, title: String, year: Int?, isShow: Boolean?, strict: Boolean): Meta? {
         val hits = t.search(title, year, isShow)
         if (hits.isEmpty()) return null
+        fun sim(h: Tmdb.Hit) = maxOf(similarity(title, h.title), similarity(title, h.original))
         val best = hits.maxByOrNull { h ->
-            similarity(title, h.title) * 3 +
+            sim(h) * 3 +
                 (if (year != null && h.year == year) 1.5 else if (year != null && h.year != null && kotlin.math.abs(h.year - year) == 1) 0.5 else 0.0) +
                 kotlin.math.ln(1 + h.popularity) * 0.15
         } ?: return null
-        if (similarity(title, best.title) < 0.25 && hits.size > 1 && year == null) {
-            // weak match – still take the most popular one if the title roughly matches
-        }
+        if (!accept(sim(best), strict, year != null && best.year != null && kotlin.math.abs(best.year - year) <= 1, hits.size)) return null
         return t.details(best.id, best.isShow)
+    }
+
+    private suspend fun bestCinemeta(title: String, year: Int?, isShow: Boolean?, strict: Boolean): Meta? {
+        val hits = Cinemeta.search(title, isShow)
+        if (hits.isEmpty()) return null
+        val best = hits.withIndex().maxByOrNull { (i, h) ->
+            similarity(title, h.name) * 3 + (if (year != null && h.year == year) 1.5 else 0.0) - i * 0.05   // catalogue order ≈ popularity
+        }?.value ?: return null
+        if (!accept(similarity(title, best.name), strict, year != null && best.year != null && kotlin.math.abs(best.year - year) <= 1, hits.size)) return null
+        return Cinemeta.details(best.imdbId, best.isShow)
     }
 
     /** Fetch episode lists (stills, names) for the seasons present in the library and map absolute numbering. */
@@ -147,9 +206,16 @@ class MetadataService(private val context: Context, private val prefs: Prefs, pr
                 out += Candidate("anilist", it.id, it.format != "MOVIE", it.title, it.year, it.poster, "أنمي • AniList")
             }
         } catch (_: Exception) {}
-        if (tmdb() == null) try {
-            TvMaze.find(query)?.let { m -> out += Candidate("tvmaze", m.key.substringAfter(':').toInt(), true, m.title, m.year, m.poster, "مسلسل • TVmaze") }
-        } catch (_: Exception) {}
+        if (tmdb() == null) {
+            try {
+                Cinemeta.search(query, null).take(15).forEach {
+                    out += Candidate("imdb:" + it.imdbId, 0, it.isShow, it.name, it.year, it.poster, (if (it.isShow) "مسلسل" else "فيلم") + " • IMDb")
+                }
+            } catch (_: Exception) {}
+            try {
+                TvMaze.find(query)?.let { m -> out += Candidate("tvmaze", m.key.substringAfter(':').toInt(), true, m.title, m.year, m.poster, "مسلسل • TVmaze") }
+            } catch (_: Exception) {}
+        }
         out
     }
 
@@ -157,7 +223,8 @@ class MetadataService(private val context: Context, private val prefs: Prefs, pr
         val meta = when (c.source) {
             "tmdb" -> tmdb()!!.details(c.id, c.isShow)
             "anilist" -> AniList.details(c.id)
-            else -> TvMaze.byId(c.id) ?: return@withContext
+            else -> if (c.source.startsWith("imdb:")) Cinemeta.details(c.source.removePrefix("imdb:"), c.isShow) ?: return@withContext
+            else TvMaze.byId(c.id) ?: return@withContext
         }
         library.putMeta(meta)
         val ids = fileIds.toSet()

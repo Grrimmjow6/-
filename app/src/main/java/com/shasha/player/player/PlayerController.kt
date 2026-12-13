@@ -8,6 +8,7 @@ import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -17,6 +18,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.C
+import androidx.media3.common.Effect
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -31,7 +33,13 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -49,6 +57,7 @@ import com.shasha.player.subs.OnlineSubtitles
 import com.shasha.player.subs.SubCue
 import com.shasha.player.subs.SubtitleParser
 import com.shasha.player.subs.SubtitleTrack
+import com.shasha.player.subs.SyncMath
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +78,16 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
         private set
     private lateinit var trackSelector: DefaultTrackSelector
     var playerGen by mutableIntStateOf(0); private set
-    private var effectsApplied = false
+    private var effectsApplied by mutableStateOf(false)
+    private var fxKey = ""                         // enhancement config baked into the current player
+    private val fxBlocked = HashSet<String>()      // files where enhancement failed on this device
+    private lateinit var msf: DefaultMediaSourceFactory
+
+    // ---------------- audio sync / external audio ----------------
+    @Volatile private var audioDelayUs = 0L
+    var audioDelayMs by mutableLongStateOf(0L); private set
+    var externalAudio by mutableStateOf<String?>(null); private set
+    private var externalSelectPending = false
     private var audioSessionId = C.AUDIO_SESSION_ID_UNSET
     private var loudness: LoudnessEnhancer? = null
     private var dynamics: DynamicsProcessing? = null
@@ -137,20 +155,49 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
     fun showToast(msg: String) { toast = msg; toastSeq++ }
 
     // =====================================================================
-    fun build() {
-        val renderers = NextRenderersFactory(context)
-            .setExtensionRendererMode(
+    /** Reports the audio clock shifted by the user's audio delay: positive = sound later than picture. */
+    private class DelayAudioSink(sink: AudioSink, private val delayUs: () -> Long) : ForwardingAudioSink(sink) {
+        override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
+            val p = super.getCurrentPositionUs(sourceEnded)
+            return if (p == AudioSink.CURRENT_POSITION_NOT_SET) p else p + delayUs()
+        }
+    }
+
+    private fun tunnelingAllowed() = prefs.tunneling && !effectsApplied && audioDelayMs == 0L && externalAudio == null
+
+    private fun applyTunneling() {
+        if (!::trackSelector.isInitialized) return
+        val want = tunnelingAllowed()
+        if (trackSelector.parameters.tunnelingEnabled != want)
+            trackSelector.setParameters(trackSelector.buildUponParameters().setTunnelingEnabled(want))
+    }
+
+    fun build(fx: List<Effect> = emptyList(), key: String = "") {
+        try { loudness?.release() } catch (_: Exception) {}
+        try { dynamics?.release() } catch (_: Exception) {}
+        loudness = null; dynamics = null
+        val renderers = object : NextRenderersFactory(context) {
+            override fun buildAudioRenderers(
+                context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector, enableDecoderFallback: Boolean,
+                audioSink: AudioSink, eventHandler: Handler, eventListener: AudioRendererEventListener, out: java.util.ArrayList<Renderer>,
+            ) {
+                super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
+                    DelayAudioSink(audioSink) { audioDelayUs }, eventHandler, eventListener, out)
+            }
+        }
+        renderers.setExtensionRendererMode(
                 when (prefs.decoderMode) {
                     1 -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                     2 -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
                     else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 }
             )
-            .setEnableDecoderFallback(true)
+        renderers.setEnableDecoderFallback(true)
+        effectsApplied = fx.isNotEmpty()
         trackSelector = DefaultTrackSelector(context)
         trackSelector.setParameters(
             trackSelector.buildUponParameters()
-                .setTunnelingEnabled(prefs.tunneling)
+                .setTunnelingEnabled(tunnelingAllowed())
                 .setPreferredTextLanguages(prefs.subLang1, prefs.subLang2)
                 .setSelectUndeterminedTextLanguage(false)
                 .setPreferredAudioLanguage(prefs.audioLang.ifBlank { null })
@@ -166,7 +213,7 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
             .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)
-        val msf = DefaultMediaSourceFactory(RoutingDataSource.Factory(context), extractors)
+        msf = DefaultMediaSourceFactory(RoutingDataSource.Factory(context), extractors)
         player = ExoPlayer.Builder(context, renderers)
             .setTrackSelector(trackSelector)
             .setLoadControl(load)
@@ -180,8 +227,17 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
             .setSeekForwardIncrementMs(prefs.seekStep * 1000L)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        // effects must be set right after construction, before a surface or media is attached
+        fxKey = ""
+        if (fx.isNotEmpty()) try {
+            player.setVideoEffects(fx); fxKey = key
+        } catch (e: Exception) {
+            Log.e(TAG, "video effects not supported", e)
+            effectsApplied = false
+            current?.let { fxBlocked += it.id }
+            showToast("تحسين الصورة غير مدعوم على هذا الجهاز")
+        }
         playerGen++
-        effectsApplied = false
         player.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
         try {
             audioSessionId = (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).generateAudioSessionId()
@@ -198,6 +254,7 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
             }
             override fun onTracksChanged(t: Tracks) {
                 tracks = t
+                if (externalSelectPending && externalAudio != null) selectExternalTracks(t)
                 embeddedSubsOn = t.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
                 maybeAutoFetch()
             }
@@ -205,6 +262,20 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
             override fun onCues(cueGroup: CueGroup) { embeddedCues = cueGroup.cues; refreshEmbedded() }
             override fun onPlayerError(e: PlaybackException) {
                 Log.e(TAG, "player error", e)
+                val f = current
+                if (effectsApplied && f != null && f.id !in fxBlocked) {
+                    // GPU enhancement failed (unsupported format / GPU): turn it off for this file and carry on
+                    fxBlocked += f.id
+                    showToast("تعذّر تحسين الصورة لهذا الفيديو على هذا الجهاز — تم إيقافه تلقائياً")
+                    scope.launch { reopenKeepingPosition() }
+                    return
+                }
+                if (externalAudio != null && f != null) {
+                    showToast("تعذّر تشغيل الصوت الخارجي — تمت إزالته")
+                    lib.setFileSettings(f.id) { it.copy(externalAudio = null, audioDelayMs = 0) }
+                    scope.launch { reopenKeepingPosition() }
+                    return
+                }
                 error = when (e.errorCode) {
                     PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
                         "الجهاز لا يدعم ترميز هذا الملف. جرّب تغيير «مفكك الترميز» إلى FFmpeg من الإعدادات."
@@ -221,6 +292,12 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
             override fun onDroppedVideoFrames(et: AnalyticsListener.EventTime, count: Int, elapsedMs: Long) { droppedFrames += count }
             override fun onVideoInputFormatChanged(et: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
                 videoFormat = format; onVideoFormat(format)
+                val ct = format.colorInfo?.colorTransfer
+                if (effectsApplied && (ct == C.COLOR_TRANSFER_ST2084 || ct == C.COLOR_TRANSFER_HLG)) {
+                    current?.let { fxBlocked += it.id }
+                    showToast("تحسين الصورة لا يعمل مع فيديو HDR — تم إيقافه لهذا الملف")
+                    scope.launch { reopenKeepingPosition() }
+                }
             }
             override fun onAudioInputFormatChanged(et: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) { audioFormat = format }
         })
@@ -252,6 +329,9 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
         val fs = lib.fileSettings(file.id)
         speed = fs.speed
         zoomMode = fs.zoomMode
+        externalAudio = fs.externalAudio?.takeIf { p -> !p.startsWith("file://") || File(Uri.decode(p.removePrefix("file://"))).exists() }
+        audioDelayMs = fs.audioDelayMs
+        audioDelayUs = fs.audioDelayMs * 1000
 
         val item = MediaItem.Builder().setUri(Uri.parse(file.uri)).setMediaId(file.id).apply {
             val ext = file.name.substringAfterLast('.', "").lowercase()
@@ -260,9 +340,22 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
                 ext == "mpd" -> setMimeType(MimeTypes.APPLICATION_MPD)
             }
         }.build()
-        val fx = VideoEnhance.effects(prefs, resolutionHeight(file))
-        if (fx.isNotEmpty() || effectsApplied) { player.setVideoEffects(fx); effectsApplied = true }
-        player.setMediaItem(item)
+        // enhancement lives in the player itself: rebuild it when the wanted effects change
+        val blocked = file.id in fxBlocked
+        val h = resolutionHeight(file)
+        val hdr = file.parsed.hdr != null
+        val key = if (blocked) "" else VideoEnhance.key(prefs, h, hdr)
+        if (key != fxKey) {
+            player.release()
+            build(if (blocked) emptyList() else VideoEnhance.effects(prefs, h, hdr), key)
+        }
+        applyTunneling()
+        val main = msf.createMediaSource(item)
+        val ext = externalAudio
+        if (ext != null) {
+            player.setMediaSource(MergingMediaSource(main, msf.createMediaSource(MediaItem.fromUri(Uri.parse(ext)))))
+            externalSelectPending = true
+        } else player.setMediaSource(main)
         player.prepare()
         player.setPlaybackSpeed(speed)
         val resume = startAt ?: if (prefs.resumePlayback) lib.watch(file.id)?.takeIf { !it.finished }?.positionMs ?: 0 else 0
@@ -521,7 +614,8 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
             val codec = codecName(f.sampleMimeType)
             TrackOption(
                 listOfNotNull(f.label, langName(f.language)).distinct().joinToString(" • "),
-                listOf(codec, ch, if (!g.isTrackSupported(i)) "غير مدعوم" else "").filter { it.isNotBlank() }.joinToString(" • "),
+                listOf(codec, ch, if (!g.isTrackSupported(i)) "غير مدعوم" else "",
+                    if (externalAudio != null && g.mediaTrackGroup.id.startsWith("1:")) "صوت خارجي" else "").filter { it.isNotBlank() }.joinToString(" • "),
                 g.isTrackSelected(i),
             ) {
                 trackSelector.setParameters(trackSelector.buildUponParameters().setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)))
@@ -640,12 +734,11 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
         syncProgress = 0f; syncStatus = "تحليل الصوت…"
         syncJob = scope.launch {
             try {
-                val r = AutoSync.syncToAudio(context, uri, p.cues, player.duration.coerceAtLeast(0), accurate) { pr, msg ->
+                val lang = if (externalAudio == null) audioFormat?.language else null
+                val r = AutoSync.syncToAudio(context, uri, p.cues, player.duration.coerceAtLeast(0), accurate, lang) { pr, msg ->
                     scope.launch { syncProgress = pr; syncStatus = msg }
                 }
-                setSync(r.offsetMs, r.ratio)
-                val fr = if (r.ratio != 1.0) " • تصحيح سرعة ×%.4f".format(r.ratio) else ""
-                showToast((if (r.reliable) "✓ تمت المزامنة تلقائياً: " else "⚠ مزامنة بثقة منخفضة: ") + formatDelay(r.offsetMs) + fr)
+                applySyncResult(p, r, if (r.reliable) "✓ تمت المزامنة تلقائياً: " else "⚠ مزامنة بثقة منخفضة: ")
             } catch (e: AutoSync.SyncException) {
                 showToast(e.message ?: "فشلت المزامنة")
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -654,6 +747,25 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
                 Log.e(TAG, "sync", e); showToast("فشلت المزامنة: ${e.message?.take(80)}")
             } finally { syncProgress = null }
         }
+    }
+
+    private suspend fun applySyncResult(p: SubtitleTrack, r: AutoSync.Result, prefix: String) {
+        val fr = if (r.ratio != 1.0) " • تصحيح سرعة ×%.4f".format(r.ratio) else ""
+        if (!r.plan.isSplit) {
+            setSync(r.offsetMs, r.ratio)
+            showToast(prefix + formatDelay(r.offsetMs) + fr)
+            return
+        }
+        // different cut of the film: each part gets its own offset → save as a new, fully synced subtitle file
+        val f = current ?: return
+        val synced = SyncMath.apply(p.cues, r.plan)
+        val out = withContext(Dispatchers.IO) {
+            val dir = File(context.filesDir, "subs/${f.id}").apply { mkdirs() }
+            File(dir, "synced_" + p.name.substringBeforeLast('.').take(80) + ".srt").apply { writeText(SyncMath.toSrt(synced)) }
+        }
+        if (loadSubtitle("file://" + out.absolutePath, p.name, secondary = false))
+            showToast("✓ مزامنة على ${r.plan.pieces.size} أجزاء (نسخة الترجمة فيها مشهد مختلف): " +
+                r.plan.pieces.joinToString(" / ") { formatDelay(it.offsetMs) } + fr)
     }
 
     fun cancelSync() { syncJob?.cancel(); syncProgress = null }
@@ -666,33 +778,98 @@ class PlayerController(private val context: Context, private val onVideoFormat: 
             syncProgress = 0.5f; syncStatus = "مطابقة مع الترجمة المرجعية…"
             try {
                 val r = AutoSync.syncToReference(ref.cues, p.cues)
-                setSync(r.offsetMs, r.ratio)
-                showToast("✓ تمت المزامنة مع المرجع: ${formatDelay(r.offsetMs)}")
+                applySyncResult(p, r, "✓ تمت المزامنة مع المرجع: ")
             } catch (e: Exception) { showToast("فشلت المزامنة") } finally { syncProgress = null }
         }
     }
 
     // =====================================================================
     // Video / audio processing
+    val enhanceActive get() = effectsApplied
+
     fun applyEnhancement() {
-        val pos = player.currentPosition
-        val playing = player.playWhenReady
-        val fx = VideoEnhance.effects(prefs, videoSize.height)
-        if (fx.isEmpty() && effectsApplied) {
-            // fully leave the GPU effects pipeline (restores tunneling / HDR passthrough)
-            val f = current ?: return
-            saveProgress()
-            player.release()
-            build()
-            open(f, pos)   // remembered subtitle + sync are restored from per-file settings
-            return
-        }
-        player.stop()
-        player.setVideoEffects(fx)
-        effectsApplied = true
-        player.prepare()
-        player.seekTo(pos)
+        enhanceJob?.cancel()
+        current?.let { fxBlocked.remove(it.id) }
+        reopenKeepingPosition()
+    }
+
+    private var enhanceJob: Job? = null
+
+    /** For step-by-step adjustments: rebuild once the user stops pressing. */
+    fun applyEnhancementSoon() {
+        enhanceJob?.cancel()
+        enhanceJob = scope.launch { kotlinx.coroutines.delay(700); applyEnhancement() }
+    }
+
+    /** Re-open the current file at the same position (player rebuilt if needed, per-file settings restored). */
+    fun reopenKeepingPosition() {
+        val f = current ?: return
+        val pos = if (::player.isInitialized) player.currentPosition else 0L
+        val playing = !::player.isInitialized || player.playWhenReady
+        saveProgress()
+        error = null
+        open(f, pos)
         player.playWhenReady = playing
+    }
+
+    // =====================================================================
+    // External audio track + audio delay
+    private fun selectExternalTracks(t: Tracks) {
+        val audio = t.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val ext = audio.firstOrNull { it.mediaTrackGroup.id.startsWith("1:") } ?: audio.lastOrNull() ?: return
+        val b = trackSelector.buildUponParameters().setOverrideForType(TrackSelectionOverride(ext.mediaTrackGroup, 0))
+        val videos = t.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+        if (videos.size > 1) videos.firstOrNull { it.mediaTrackGroup.id.startsWith("0:") }?.let {
+            b.setOverrideForType(TrackSelectionOverride(it.mediaTrackGroup, 0))
+        }
+        trackSelector.setParameters(b)
+        externalSelectPending = false
+    }
+
+    /** Use an audio file (or another video's audio) from storage, network share or a URL as the sound track. */
+    fun setExternalAudio(path: String?, name: String? = null) {
+        val f = current ?: return
+        lib.setFileSettings(f.id) { it.copy(externalAudio = path, audioDelayMs = 0) }
+        reopenKeepingPosition()
+        showToast(if (path == null) "تمت إزالة الصوت الخارجي" else "الصوت: ${name ?: path.substringAfterLast('/')} — جرّب «مزامنة الصوت تلقائياً»")
+    }
+
+    fun setAudioDelay(ms: Long, persist: Boolean = true) {
+        audioDelayMs = ms
+        audioDelayUs = ms * 1000
+        applyTunneling()
+        if (persist) current?.let { f -> lib.setFileSettings(f.id) { it.copy(audioDelayMs = ms) } }
+    }
+
+    fun adjustAudioDelay(delta: Long) {
+        setAudioDelay(audioDelayMs + delta)
+        showToast("تأخير الصوت: ${formatDelay(audioDelayMs)}")
+    }
+
+    /** Line the external audio up with the video by comparing it with the file's own sound. */
+    fun autoSyncAudio() {
+        val ext = externalAudio ?: run { showToast("أضف مسار صوت خارجي أولاً"); return }
+        syncJob?.cancel()
+        syncProgress = 0f; syncStatus = "تحليل الصوت…"
+        syncJob = scope.launch {
+            try {
+                val r = AutoSync.syncExternalAudio(context, uri, null, ext, player.duration.coerceAtLeast(0)) { pr, msg ->
+                    scope.launch { syncProgress = pr; syncStatus = msg }
+                }
+                if (r.speedMismatch != null) {
+                    showToast("⚠ هذا الصوت بسرعة مختلفة عن الفيديو (نسخة 25 إطار PAL). استخدم صوتاً من نسخة بنفس السرعة.")
+                } else {
+                    setAudioDelay(r.delayMs)
+                    showToast((if (r.z >= 8) "✓ تمت مزامنة الصوت: " else "⚠ مزامنة بثقة منخفضة: ") + formatDelay(r.delayMs))
+                }
+            } catch (e: AutoSync.SyncException) {
+                showToast(e.message ?: "فشلت المزامنة")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "audio sync", e); showToast("فشلت مزامنة الصوت: ${e.message?.take(80)}")
+            } finally { syncProgress = null }
+        }
     }
 
     fun applyAudioFx() {

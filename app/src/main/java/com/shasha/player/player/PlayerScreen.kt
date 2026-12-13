@@ -87,7 +87,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Panel { NONE, SUBS, STYLE, SYNC, SYNC_LINE, ONLINE, BROWSE, AUDIO, SPEED, VIDEO, MORE }
+enum class Panel { NONE, SUBS, STYLE, SYNC, SYNC_LINE, ONLINE, BROWSE, AUDIO, AUDIO_FILE, AUDIO_LIB, AUDIO_URL, SPEED, VIDEO, MORE }
 
 @Composable
 fun PlayerScreen(c: PlayerController, onExit: () -> Unit) {
@@ -124,7 +124,7 @@ fun PlayerScreen(c: PlayerController, onExit: () -> Unit) {
 
     BackHandler {
         when {
-            panel != Panel.NONE -> { panel = when (panel) { Panel.STYLE, Panel.SYNC, Panel.ONLINE, Panel.BROWSE -> Panel.SUBS; Panel.SYNC_LINE -> Panel.SYNC; else -> Panel.NONE } }
+            panel != Panel.NONE -> { panel = when (panel) { Panel.STYLE, Panel.SYNC, Panel.ONLINE, Panel.BROWSE -> Panel.SUBS; Panel.SYNC_LINE -> Panel.SYNC; Panel.AUDIO_FILE, Panel.AUDIO_LIB, Panel.AUDIO_URL -> Panel.AUDIO; else -> Panel.NONE } }
             controls -> controls = false
             else -> onExit()
         }

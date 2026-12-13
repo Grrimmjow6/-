@@ -103,6 +103,8 @@ data class FileSettings(
     val embeddedSubKey: String? = null,
     val speed: Float = 1f,
     val zoomMode: Int = 0,
+    val externalAudio: String? = null,   // audio file / other video / URL used as the sound track
+    val audioDelayMs: Long = 0,          // + = sound later than picture
 )
 
 @Serializable

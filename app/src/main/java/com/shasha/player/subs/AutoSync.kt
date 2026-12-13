@@ -14,44 +14,45 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.nio.ByteOrder
+import java.util.Locale
 import kotlin.coroutines.coroutineContext
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
- * Automatic subtitle synchronisation (same idea as ffsubsync / alass):
- *  1. decode several audio windows spread over the film (MediaCodec, hardware accelerated)
- *  2. band-pass 300–3400 Hz (voice band), use centre channel for 5.1/7.1, build a 10 ms speech-activity signal
- *  3. build the subtitle on/off signal
- *  4. FFT cross-correlation -> best global offset; repeated for common frame-rate ratios
- *     (23.976 <-> 25 <-> 24 <-> 29.97) to also fix progressive drift.
+ * Automatic synchronisation (same idea as ffsubsync / alass):
+ *  1. decode audio windows spread over the film (MediaCodec, hardware accelerated)
+ *  2. subtitles: voice-band (300–3400 Hz) speech activity, normalised per window, centre channel for 5.1/7.1
+ *     external audio: loudness-onset envelope (survives dubbing – music & effects are shared)
+ *  3. FFT cross-correlation → global offset (+ frame-rate ratio), then per-window refinement which
+ *     also detects cuts between releases and splits the subtitle into parts with their own offsets.
  */
 object AutoSync {
-    private const val FRAME_MS = 10
+    private const val FRAME_MS = SyncMath.FRAME_MS
     private const val TAG = "AutoSync"
 
-    data class Result(val offsetMs: Long, val ratio: Double, val confidence: Double, val analyzedSec: Int) {
-        val reliable get() = confidence >= 6.0
+    data class Result(val plan: SyncMath.Plan, val analyzedSec: Int) {
+        val offsetMs get() = plan.offsetMs
+        val ratio get() = plan.ratio
+        val confidence get() = plan.z
+        val reliable get() = plan.z >= 6.0 || plan.localChecks >= 3
     }
+
+    data class AudioResult(val delayMs: Long, val z: Double, val speedMismatch: Double?)
 
     class SyncException(msg: String) : Exception(msg)
 
-    private val RATIOS = doubleArrayOf(
-        1.0, 23.976 / 25.0, 25.0 / 23.976, 24.0 / 25.0, 25.0 / 24.0, 23.976 / 24.0, 24.0 / 23.976,
-        23.976 / 29.97, 29.97 / 23.976, 25.0 / 29.97, 29.97 / 25.0,
-    )
-
-    // ---------------------------------------------------------------- audio
+    // ---------------------------------------------------------------- audio decoding
     private class Biquad(b0: Double, b1: Double, b2: Double, a0: Double, a1: Double, a2: Double) {
         private val nb0 = b0 / a0; private val nb1 = b1 / a0; private val nb2 = b2 / a0
         private val na1 = a1 / a0; private val na2 = a2 / a0
         private var x1 = 0.0; private var x2 = 0.0; private var y1 = 0.0; private var y2 = 0.0
-        fun reset() { x1 = 0.0; x2 = 0.0; y1 = 0.0; y2 = 0.0 }
         fun process(x: Double): Double {
             val y = nb0 * x + nb1 * x1 + nb2 * x2 - na1 * y1 - na2 * y2
             x2 = x1; x1 = x; y2 = y1; y1 = y
@@ -72,7 +73,7 @@ object AutoSync {
     private fun openExtractor(context: Context, uri: String): MediaExtractor {
         val ex = MediaExtractor()
         when {
-            uri.startsWith("file://") -> ex.setDataSource(uri.removePrefix("file://"))
+            uri.startsWith("file://") -> ex.setDataSource(Uri.decode(uri.removePrefix("file://")))
             uri.startsWith("/") -> ex.setDataSource(uri)
             uri.startsWith("smb://") -> ex.setDataSource(SmbManager.SmbMediaDataSource(uri))
             uri.startsWith("content://") -> ex.setDataSource(context, Uri.parse(uri), null)
@@ -81,26 +82,47 @@ object AutoSync {
         return ex
     }
 
-    /** Returns per-10ms speech score over the whole timeline (0 where not analysed). */
-    private suspend fun speechSignal(
-        context: Context, uri: String, durationHintMs: Long, accurate: Boolean,
-        progress: (Float, String) -> Unit,
-    ): Pair<FloatArray, Int> {
+    private fun sameLang(a: String?, b: String?): Boolean {
+        if (a.isNullOrBlank() || b.isNullOrBlank()) return false
+        fun iso3(x: String) = try { Locale.forLanguageTag(x).isO3Language.ifBlank { x } } catch (e: Exception) { x }
+        return a.equals(b, true) || iso3(a).equals(iso3(b), true)
+    }
+
+    /** Duration (ms) of the first audio track, or 0. */
+    fun durationOf(context: Context, uri: String): Long = try {
+        val ex = openExtractor(context, uri)
+        try {
+            (0 until ex.trackCount).map { ex.getTrackFormat(it) }
+                .firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true && it.containsKey(MediaFormat.KEY_DURATION) }
+                ?.getLong(MediaFormat.KEY_DURATION)?.div(1000) ?: 0L
+        } finally { ex.release() }
+    } catch (e: Exception) { 0L }
+
+    private class Decoded(
+        val frames: Int, val band: FloatArray, val full: FloatArray, val counts: IntArray,
+        val segFrames: List<IntRange>, val analyzedSec: Int,
+    )
+
+    private suspend fun decode(
+        context: Context, uri: String, durationHintMs: Long, preferLang: String?,
+        segmentsFor: (Long) -> List<LongRange>, label: String, progress: (Float, String) -> Unit,
+    ): Decoded {
         val ex = openExtractor(context, uri)
         try {
             val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-            var track = -1; var codecName: String? = null; var fmt: MediaFormat? = null
-            // prefer default / first audio tracks that this device can decode
+            data class Cand(val index: Int, val codec: String, val fmt: MediaFormat, val lang: String?)
+            val cands = ArrayList<Cand>()
             for (i in 0 until ex.trackCount) {
                 val f = ex.getTrackFormat(i)
                 val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
                 if (!mime.startsWith("audio/")) continue
-                val name = try {
-                    codecs.findDecoderForFormat(f)
-                } catch (e: Exception) { null } ?: try { MediaCodec.createDecoderByType(mime).let { c -> val n = c.name; c.release(); n } } catch (e: Exception) { null }
-                if (name != null) { track = i; codecName = name; fmt = f; break }
+                val name = try { codecs.findDecoderForFormat(f) } catch (e: Exception) { null }
+                    ?: try { MediaCodec.createDecoderByType(mime).let { c -> val n = c.name; c.release(); n } } catch (e: Exception) { null }
+                if (name != null) cands += Cand(i, name, f, if (f.containsKey(MediaFormat.KEY_LANGUAGE)) f.getString(MediaFormat.KEY_LANGUAGE) else null)
             }
-            if (track < 0 || fmt == null) throw SyncException("لا يوجد مفكك صوت مناسب لتحليل هذا الملف (مثل DTS). جرّب المزامنة بملف ترجمة مرجعي أو يدوياً.")
+            val pick = cands.firstOrNull { sameLang(it.lang, preferLang) } ?: cands.firstOrNull()
+                ?: throw SyncException("لا يوجد مفكك صوت مناسب لتحليل هذا الملف (مثل DTS). جرّب المزامنة بملف ترجمة مرجعي أو يدوياً.")
+            val fmt = pick.fmt
 
             val durMs = when {
                 durationHintMs > 0 -> durationHintMs
@@ -108,23 +130,12 @@ object AutoSync {
                 else -> 2 * 3600_000L
             }
             val frames = (durMs / FRAME_MS + 1).toInt()
-            val energy = FloatArray(frames)
-            val counts = IntArray(frames)
+            val band = FloatArray(frames); val full = FloatArray(frames); val counts = IntArray(frames)
+            val segments = segmentsFor(durMs).map { it.first.coerceAtLeast(0)..min(durMs, it.last) }.filter { it.last > it.first }
+            val totalMs = segments.sumOf { it.last - it.first }.toDouble().coerceAtLeast(1.0)
 
-            // choose analysis windows
-            val segCount = if (accurate) 9 else 5
-            val segLen = if (accurate) 240_000L else 180_000L
-            val segments = ArrayList<LongRange>()
-            if (durMs <= segCount * segLen * 1.3) segments += 0L..durMs
-            else for (i in 0 until segCount) {
-                val center = durMs * (0.04 + 0.88 * i / (segCount - 1))
-                val s = (center - segLen / 2).toLong().coerceAtLeast(0)
-                segments += s..min(durMs, s + segLen)
-            }
-            val totalMs = segments.sumOf { it.last - it.first }.toDouble()
-
-            ex.selectTrack(track)
-            val codec = MediaCodec.createByCodecName(codecName!!)
+            ex.selectTrack(pick.index)
+            val codec = MediaCodec.createByCodecName(pick.codec)
             codec.configure(fmt, null, null, 0)
             codec.start()
             val info = MediaCodec.BufferInfo()
@@ -161,31 +172,28 @@ object AutoSync {
                                 idle = 0
                                 if (info.size > 0 && info.presentationTimeUs >= seg.first * 1000 - 500_000) {
                                     val ob = codec.getOutputBuffer(oi)!!
-                                    ob.position(info.offset); ob.limit(info.offset + info.size)
                                     ob.order(ByteOrder.LITTLE_ENDIAN)
-                                    val bytesPerSample = if (floatPcm) 4 else 2
-                                    val samples = info.size / bytesPerSample / ch
-                                    // which channel carries dialogue: centre for 5.1 / 7.1
-                                    val useCh = if (ch >= 6) 2 else -1
+                                    val bps = if (floatPcm) 4 else 2
+                                    val samples = info.size / bps / ch
+                                    val centre = if (ch >= 6) 2 else -1   // dialogue lives in the centre channel
                                     val baseMs = info.presentationTimeUs / 1000.0
                                     for (s in 0 until samples) {
-                                        var x = 0.0
-                                        if (useCh >= 0) {
-                                            val p = (s * ch + useCh) * bytesPerSample
-                                            x = if (floatPcm) ob.getFloat(info.offset + p).toDouble() else ob.getShort(info.offset + p) / 32768.0
-                                        } else {
-                                            for (c in 0 until ch) {
-                                                val p = (s * ch + c) * bytesPerSample
-                                                x += if (floatPcm) ob.getFloat(info.offset + p).toDouble() else ob.getShort(info.offset + p) / 32768.0
-                                            }
-                                            x /= ch
+                                        var mix = 0.0
+                                        for (c in 0 until ch) {
+                                            val p = info.offset + (s * ch + c) * bps
+                                            mix += if (floatPcm) ob.getFloat(p).toDouble() else ob.getShort(p) / 32768.0
                                         }
-                                        val y = lp.process(hp.process(x))
+                                        mix /= ch
+                                        val voice = if (centre >= 0) {
+                                            val p = info.offset + (s * ch + centre) * bps
+                                            if (floatPcm) ob.getFloat(p).toDouble() else ob.getShort(p) / 32768.0
+                                        } else mix
+                                        val y = lp.process(hp.process(voice))
                                         val fi = ((baseMs + s * 1000.0 / sr) / FRAME_MS).toInt()
-                                        if (fi in 0 until frames) { energy[fi] += (y * y).toFloat(); counts[fi]++ }
+                                        if (fi in 0 until frames) { band[fi] += (y * y).toFloat(); full[fi] += (mix * mix).toFloat(); counts[fi]++ }
                                     }
                                     val segDone = (info.presentationTimeUs / 1000 - seg.first).coerceIn(0, seg.last - seg.first)
-                                    progress(((doneMs + segDone) / totalMs).toFloat().coerceIn(0f, 1f), "تحليل الصوت… ${si + 1}/${segments.size}")
+                                    progress(((doneMs + segDone) / totalMs).toFloat().coerceIn(0f, 1f), "$label ${si + 1}/${segments.size}")
                                 }
                                 codec.releaseOutputBuffer(oi, false)
                                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
@@ -207,108 +215,89 @@ object AutoSync {
                 try { codec.stop() } catch (_: Exception) {}
                 codec.release()
             }
-
-            // ---- energy -> normalised speech score per frame
-            val logE = FloatArray(frames)
-            var covered = 0
-            for (i in 0 until frames) if (counts[i] > 0) { logE[i] = ln(energy[i] / counts[i] + 1e-10).toFloat(); covered++ }
-            if (covered < 6000) throw SyncException("تعذر قراءة صوت كافٍ من الملف")
-            val vals = FloatArray(covered); var k = 0
-            for (i in 0 until frames) if (counts[i] > 0) vals[k++] = logE[i]
-            vals.sort()
-            val p20 = vals[(covered * 0.20).toInt()]; val p50 = vals[covered / 2]; val p95 = vals[(covered * 0.95).toInt()]
-            val thr = p20 + (p95 - p20) * 0.45f
-            val scale = max(0.5f, p95 - p50)
-            val out = FloatArray(frames)
-            var sum = 0.0
-            for (i in 0 until frames) if (counts[i] > 0) {
-                // soft speech probability around threshold
-                val z = ((logE[i] - thr) / scale * 3f).coerceIn(-3f, 3f)
-                out[i] = (1f / (1f + kotlin.math.exp(-z)))
-                sum += out[i]
-            }
-            // smooth (median of 5 frames) and centre
-            val sm = FloatArray(frames)
-            val win = FloatArray(5)
-            for (i in 0 until frames) if (counts[i] > 0) {
-                var n = 0
-                for (d in -2..2) { val j = i + d; if (j in 0 until frames && counts[j] > 0) win[n++] = out[j] }
-                win.sort(0, n); sm[i] = win[n / 2]
-            }
-            val mean = (sum / covered).toFloat()
-            for (i in 0 until frames) if (counts[i] > 0) sm[i] -= mean
-            return sm to (totalMs / 1000).toInt()
+            val segFrames = segments.map { (it.first / FRAME_MS).toInt().coerceIn(0, frames - 1)..(it.last / FRAME_MS).toInt().coerceIn(0, frames - 1) }
+            return Decoded(frames, band, full, counts, segFrames, (totalMs / 1000).toInt())
         } finally {
             ex.release()
         }
     }
 
-    // ---------------------------------------------------------------- correlation
-    private fun subSignal(cues: List<SubCue>, frames: Int, ratio: Double, n: Int): DoubleArray {
-        val s = DoubleArray(n)
-        for (c in cues) {
-            val a = ((c.start * ratio) / FRAME_MS).toInt().coerceIn(0, frames - 1)
-            val b = ((c.end * ratio) / FRAME_MS).toInt().coerceIn(0, frames - 1)
-            for (i in a until b) s[i] = 1.0
+    private fun spread(durMs: Long, count: Int, len: Long, from: Double = 0.04, to: Double = 0.92): List<LongRange> {
+        if (durMs <= count * len * 1.3) return listOf(0L..durMs)
+        return (0 until count).map { i ->
+            val center = durMs * (from + (to - from) * i / (count - 1))
+            val s = (center - len / 2).toLong().coerceAtLeast(0)
+            s..min(durMs, s + len)
         }
-        return s
     }
 
-    private fun bestShift(vRe: DoubleArray, vIm: DoubleArray, s: DoubleArray, maxShift: Int): Triple<Int, Double, Double> {
-        val n = s.size
-        val sIm = DoubleArray(n)
-        val sRe = s.copyOf()
-        val norm = sqrt(s.sumOf { it * it }).coerceAtLeast(1.0)
-        Fft.transform(sRe, sIm, false)
-        // product v * conj(s)
-        for (i in 0 until n) {
-            val re = vRe[i] * sRe[i] + vIm[i] * sIm[i]
-            val im = vIm[i] * sRe[i] - vRe[i] * sIm[i]
-            sRe[i] = re; sIm[i] = im
+    /** Soft speech probability per frame, normalised per analysed window, centred (0 where not analysed). */
+    private fun speechFrom(d: Decoded): DoubleArray {
+        val frames = d.frames
+        val out = DoubleArray(frames)
+        val covered = BooleanArray(frames) { d.counts[it] > 0 }
+        if (covered.count { it } < 6000) throw SyncException("تعذر قراءة صوت كافٍ من الملف")
+        val logB = FloatArray(frames); val ratio = FloatArray(frames)
+        for (i in 0 until frames) if (covered[i]) {
+            val b = d.band[i] / d.counts[i] + 1e-10f; val f = d.full[i] / d.counts[i] + 1e-10f
+            logB[i] = ln(b); ratio[i] = ln(b / f)
         }
-        Fft.transform(sRe, sIm, true)
-        var best = Double.NEGATIVE_INFINITY; var bestK = 0
-        var sum = 0.0; var sum2 = 0.0; var cnt = 0
-        for (k in -maxShift..maxShift) {
-            val v = sRe[if (k >= 0) k else n + k] / norm
-            sum += v; sum2 += v * v; cnt++
-            if (v > best) { best = v; bestK = k }
+        for (seg in d.segFrames) {
+            val idx = seg.filter { covered[it] }
+            if (idx.size < 300) continue
+            val vb = idx.map { logB[it] }.sorted(); val vr = idx.map { ratio[it] }.sorted()
+            val p20 = vb[(vb.size * 0.2).toInt()]; val p50 = vb[vb.size / 2]; val p95 = vb[(vb.size * 0.95).toInt()]
+            val thr = p20 + (p95 - p20) * 0.45f
+            val scale = max(0.5f, p95 - p50)
+            val r50 = vr[vr.size / 2]; val r90 = vr[(vr.size * 0.9).toInt()]
+            val rScale = max(0.3f, r90 - r50)
+            for (i in idx) {
+                // loud in the voice band + voice band dominating the spectrum ⇒ speech (music is broadband)
+                val z = ((logB[i] - thr) / scale * 3f + (ratio[i] - r50) / rScale * 0.8f).coerceIn(-4f, 4f)
+                out[i] = 1.0 / (1.0 + exp(-z.toDouble()))
+            }
         }
-        val mean = sum / cnt
-        val std = sqrt(max(1e-12, sum2 / cnt - mean * mean))
-        return Triple(bestK, best, (best - mean) / std)
+        // median of 5 frames
+        val sm = DoubleArray(frames); val win = DoubleArray(5)
+        var sum = 0.0; var cnt = 0
+        for (i in 0 until frames) if (covered[i]) {
+            var n = 0
+            for (k in -2..2) { val j = i + k; if (j in 0 until frames && covered[j]) win[n++] = out[j] }
+            win.sort(0, n); sm[i] = win[n / 2]; sum += sm[i]; cnt++
+        }
+        val mean = sum / max(1, cnt)
+        for (i in 0 until frames) if (covered[i]) sm[i] -= mean
+        return sm
     }
 
-    private fun align(v: DoubleArray, frames: Int, cues: List<SubCue>, maxShiftSec: Int, tryRatios: Boolean): Triple<Long, Double, Double> {
-        val maxShift = maxShiftSec * 1000 / FRAME_MS
-        var n = 1; while (n < frames + maxShift + 16) n = n shl 1
-        val vRe = DoubleArray(n); System.arraycopy(v, 0, vRe, 0, min(v.size, n))
-        val vIm = DoubleArray(n)
-        Fft.transform(vRe, vIm, false)
-        var bestRatio = 1.0; var bestShift = 0; var bestScore = Double.NEGATIVE_INFINITY; var bestZ = 0.0
-        var baseScore = Double.NEGATIVE_INFINITY
-        for (r in (if (tryRatios) RATIOS else doubleArrayOf(1.0))) {
-            val s = subSignal(cues, frames, r, n)
-            val (k, score, z) = bestShift(vRe, vIm, s, maxShift)
-            Log.d(TAG, "ratio=$r shift=${k * FRAME_MS}ms score=$score z=$z")
-            if (r == 1.0) baseScore = score
-            val effective = if (r == 1.0) score else score / 1.08   // need a clear win to change speed
-            if (effective > bestScore) { bestScore = effective; bestShift = k; bestRatio = r; bestZ = z }
-        }
-        return Triple(bestShift.toLong() * FRAME_MS, bestRatio, bestZ)
-    }
-
-    /** Align subtitles to the film's audio. */
+    // ---------------------------------------------------------------- subtitles ↔ audio
+    /** Align subtitles to the film's audio. [preferLang] = language of the audio track being played. */
     suspend fun syncToAudio(
-        context: Context, uri: String, cues: List<SubCue>, durationMs: Long, accurate: Boolean,
+        context: Context, uri: String, cues: List<SubCue>, durationMs: Long, accurate: Boolean, preferLang: String?,
         progress: (Float, String) -> Unit,
     ): Result = withContext(Dispatchers.Default) {
         if (cues.size < 10) throw SyncException("ملف الترجمة قصير جداً")
-        val (speech, analyzed) = speechSignal(context, uri, durationMs, accurate, progress)
+        val d = decode(context, uri, durationMs, preferLang,
+            { dur -> if (accurate) spread(dur, 12, 180_000L) else spread(dur, 6, 150_000L) }, "تحليل الصوت…", progress)
+        val v = speechFrom(d)
         progress(1f, "مطابقة الترجمة مع الحوار…")
-        val v = DoubleArray(speech.size) { speech[it].toDouble() }
-        val (off, ratio, z) = align(v, speech.size, cues, if (accurate) 300 else 180, true)
-        Result(off, ratio, z, analyzed)
+        val (off, ratio, z) = SyncMath.align(v, d.frames, cues, if (accurate) 300 else 180, true)
+        Log.d(TAG, "global offset=$off ratio=$ratio z=$z")
+        var plan = SyncMath.refine(v, d.segFrames, cues, ratio, off, z)
+        if (plan.isSplit) {
+            // the subtitle's release has a cut / extra scene: decode around it to find the exact spot
+            try {
+                val d2 = decode(context, uri, durationMs.takeIf { it > 0 } ?: (d.frames.toLong() * FRAME_MS), preferLang,
+                    { SyncMath.cutRegions(plan) }, "تحديد موضع الاختلاف بين النسختين…", progress)
+                val n = min(d.frames, d2.frames)
+                val band = d.band.copyOf(); val full = d.full.copyOf(); val counts = d.counts.copyOf()
+                for (i in 0 until n) if (d2.counts[i] > 0 && counts[i] == 0) { band[i] = d2.band[i]; full[i] = d2.full[i]; counts[i] = d2.counts[i] }
+                val merged = Decoded(d.frames, band, full, counts, d.segFrames + d2.segFrames, d.analyzedSec + d2.analyzedSec)
+                plan = SyncMath.placeCuts(speechFrom(merged), cues, plan)
+            } catch (e: SyncException) { throw e } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "cut refine", e) }
+        }
+        Log.d(TAG, "plan=$plan")
+        Result(plan, d.analyzedSec)
     }
 
     /** Align subtitles to another subtitle that is known to be in sync (e.g. an English one). */
@@ -316,55 +305,49 @@ object AutoSync {
         val endMs = max(reference.maxOfOrNull { it.end } ?: 0, cues.maxOfOrNull { it.end } ?: 0) + 60_000
         val frames = (endMs / FRAME_MS).toInt()
         val ref = DoubleArray(frames)
-        for (c in reference) for (i in (c.start / FRAME_MS).toInt() until min(frames, (c.end / FRAME_MS).toInt())) ref[i] = 1.0
+        for (c in reference) for (i in (c.start / FRAME_MS).toInt().coerceAtLeast(0) until min(frames, (c.end / FRAME_MS).toInt())) ref[i] = 1.0
         val mean = ref.average(); for (i in ref.indices) ref[i] -= mean
-        val (off, ratio, z) = align(ref, frames, cues, 300, true)
-        Result(off, ratio, z, (endMs / 1000).toInt())
+        val (off, ratio, z) = SyncMath.align(ref, frames, cues, 300, true)
+        val segs = spread(endMs, 12, 300_000L).map { (it.first / FRAME_MS).toInt()..min(frames - 1, (it.last / FRAME_MS).toInt()) }
+        Result(SyncMath.refine(ref, segs, cues, ratio, off, z), (endMs / 1000).toInt())
     }
 
     fun apply(cues: List<SubCue>, offsetMs: Long, ratio: Double): List<SubCue> =
         if (offsetMs == 0L && ratio == 1.0) cues
         else cues.map { it.copy(start = (it.start * ratio).toLong() + offsetMs, end = (it.end * ratio).toLong() + offsetMs) }
 
-}
-
-/** Iterative radix-2 FFT. */
-object Fft {
-    fun transform(re: DoubleArray, im: DoubleArray, inverse: Boolean) {
-        val n = re.size
-        var j = 0
-        for (i in 1 until n) {
-            var bit = n shr 1
-            while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
-            j = j xor bit
-            if (i < j) {
-                var t = re[i]; re[i] = re[j]; re[j] = t
-                t = im[i]; im[i] = im[j]; im[j] = t
-            }
+    // ---------------------------------------------------------------- external audio ↔ film audio
+    /**
+     * How much an external audio file (another release / dub of the same film) must be delayed to match the video.
+     * Uses loudness onsets, which survive dubbing because music & effects are shared between language versions.
+     */
+    suspend fun syncExternalAudio(
+        context: Context, mainUri: String, mainLang: String?, extUri: String, durationMs: Long,
+        progress: (Float, String) -> Unit,
+    ): AudioResult = withContext(Dispatchers.Default) {
+        val maxShiftSec = 90
+        val mainDur = durationMs.takeIf { it > 0 } ?: durationOf(context, mainUri)
+        val extDur = durationOf(context, extUri)
+        // different speed (PAL 25 fps vs 23.976 fps) shows up as a ~4 % length difference
+        if (mainDur > 600_000 && extDur > 600_000) {
+            val r = extDur.toDouble() / mainDur
+            for (k in SyncMath.RATIOS) if (k != 1.0 && abs(r * k - 1.0) < 0.003 && abs(r - 1.0) > 0.01)
+                return@withContext AudioResult(0, 0.0, k)
         }
-        var len = 2
-        while (len <= n) {
-            val ang = 2 * PI / len * (if (inverse) 1 else -1)
-            val wRe = cos(ang); val wIm = sin(ang)
-            var i = 0
-            while (i < n) {
-                var curRe = 1.0; var curIm = 0.0
-                val half = len / 2
-                for (k in 0 until half) {
-                    val aRe = re[i + k]; val aIm = im[i + k]
-                    val bRe0 = re[i + k + half]; val bIm0 = im[i + k + half]
-                    val bRe = bRe0 * curRe - bIm0 * curIm
-                    val bIm = bRe0 * curIm + bIm0 * curRe
-                    re[i + k] = aRe + bRe; im[i + k] = aIm + bIm
-                    re[i + k + half] = aRe - bRe; im[i + k + half] = aIm - bIm
-                    val nRe = curRe * wRe - curIm * wIm
-                    curIm = curRe * wIm + curIm * wRe
-                    curRe = nRe
-                }
-                i += len
-            }
-            len = len shl 1
+        val windows = spread(mainDur, 6, 120_000L, 0.08, 0.86)
+        val a = decode(context, mainUri, mainDur, mainLang, { windows }, "تحليل صوت الفيديو…") { p, m -> progress(p * 0.45f, m) }
+        val b = decode(context, extUri, extDur.takeIf { it > 0 } ?: mainDur, null,
+            { dur -> windows.map { (it.first - maxShiftSec * 1000L)..min(dur, it.last + maxShiftSec * 1000L) } },
+            "تحليل الصوت الخارجي…") { p, m -> progress(0.45f + p * 0.5f, m) }
+        progress(0.97f, "مطابقة المسارين…")
+        fun env(d: Decoded): DoubleArray {
+            val logF = FloatArray(d.frames); val cov = BooleanArray(d.frames)
+            for (i in 0 until d.frames) if (d.counts[i] > 0) { cov[i] = true; logF[i] = ln(d.full[i] / d.counts[i] + 1e-10f) }
+            if (cov.count { it } < 3000) throw SyncException("تعذر قراءة صوت كافٍ للمقارنة")
+            return SyncMath.onsetEnvelope(logF, cov)
         }
-        if (inverse) for (i in 0 until n) { re[i] /= n; im[i] /= n }
+        val fit = SyncMath.alignAudio(env(a), env(b), maxShiftSec, false)
+        Log.d(TAG, "external audio fit=$fit")
+        AudioResult(fit.shiftMs, fit.z, null)
     }
 }

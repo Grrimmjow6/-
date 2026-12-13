@@ -30,11 +30,24 @@ object FilenameParser {
         """(?i)\b(proper|repack|extended|unrated|directors?\.?cut|remastered|imax|internal|limited|multi|dual|audio|subbed|dubbed|arabic|ara|eng|english|hindi|complete|hc|dts|ddp?5\.1|dd5\.1|aac(2\.0)?|ac3|atmos|truehd|5\.1|7\.1|2\.0|10bit|8bit|hevc|x265|x264|yify|yts|rarbg|psa|pahe|mkvcage|egybest|mycima|akwam|cimaclub|shahid)\b"""
     )
 
+    // site watermarks: "www.site.com", "Site.net", "@channel", "[site.org]"
+    private val domainRe = Regex("""(?i)(?:https?://)?www\.[a-z0-9-]+\.[a-z]{2,4}\b|\b[a-z0-9-]{3,}\.(?:com|net|org|xyz|ws|lol|vip|biz|mx|sx|cfd|shop|site|online)\b|@[\w.-]+""")
+    private val siteRe = Regex("""(?i)\b(wecima|cima4u|arabseed|faselhd|fasel|egydead|movizland|tuktukcima|tuktuk|cimanow|shahid4u|egybest|mycima|akwam|cimaclub|topcinema|witanime|anime4up|animerco|movies4u|yts|yify|rarbg|ettv|eztv|torrentgalaxy|tgx|1337x|psarips|qxr|tigole)\b""")
+    private val arJunk = setOf(
+        "فيلم", "فلم", "افلام", "أفلام", "مسلسل", "مترجم", "مترجمة", "مدبلج", "مدبلجة", "اون", "أون", "لاين", "كامل", "كاملة",
+        "بجودة", "جودة", "عالية", "حصريا", "حصرياً", "حصري", "نسخة", "مشاهدة", "تحميل", "ايجي", "إيجي", "بست", "سيما", "ماي",
+        "اكوام", "أكوام", "شاهد", "فور", "يو", "اونلاين", "أونلاين", "برابط", "مباشر", "الاصلية", "الأصلية", "عربي", "HD", "اتش", "دي",
+    )
+
     fun isVideo(name: String) = name.substringAfterLast('.', "").lowercase() in VIDEO_EXT
     fun isSubtitle(name: String) = name.substringAfterLast('.', "").lowercase() in SUB_EXT
+    val AUDIO_EXT = setOf("mka", "mp3", "aac", "ac3", "eac3", "ec3", "m4a", "flac", "ogg", "oga", "opus", "wav", "mp2", "weba", "wma")
+    fun isAudio(name: String) = name.substringAfterLast('.', "").lowercase() in AUDIO_EXT
 
     fun parse(fileName: String, folderName: String? = null): ParsedName {
         var base = fileName.substringBeforeLast('.')
+        base = domainRe.replace(base, " ")
+        base = siteRe.replace(base, " ")
         val group = groupRe.find(base)?.groupValues?.get(1)
         val looksAnime = group != null || Regex("""\[[0-9A-Fa-f]{8}\]""").containsMatchIn(base)
 
@@ -100,6 +113,8 @@ object FilenameParser {
             .replace(Regex("""\s+-\s*$"""), "")
             .replace(Regex("""\s+"""), " ")
             .trim(' ', '-', '.', '_', ',', '(', '[', '{')
+        title = title.split(' ').filter { w -> w.isNotBlank() && w !in arJunk && w.trim('-', ':') !in arJunk }.joinToString(" ")
+            .trim(' ', '-', ':', '|', '–')
 
         if (title.isBlank() && folderName != null) {
             val fp = parse(folderName + ".x")

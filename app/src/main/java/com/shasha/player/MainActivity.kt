@@ -25,7 +25,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        setContent { ShashaTheme { AppRoot() } }
+        setContent { ShashaTheme { androidx.compose.foundation.layout.Box { AppRoot(); CrashReportDialog() } } }
         requestStorage()
     }
 
