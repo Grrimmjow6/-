@@ -63,8 +63,13 @@ fun DetailsScreen(nav: Nav, key: String) {
     val t = titles.firstOrNull { it.key == key } ?: run { Text("غير موجود", T.h1, Modifier.padding(60.dp)); return }
     val m = t.meta
     val playFocus = remember { FocusRequester() }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // the header (poster, overview, rating) must stay fully visible while its buttons have focus
+    val keepTop: () -> Unit = { scope.launch { delay(30); listState.animateScrollToItem(0) } }
     LaunchedEffect(key) {
         delay(250); try { playFocus.requestFocus() } catch (_: Exception) {}
+        delay(60); listState.scrollToItem(0)
         if (t.isShow && m != null && m.episodes.isEmpty()) ShashaApp.metadata.loadEpisodesFor(m.key)
     }
 
@@ -84,7 +89,7 @@ fun DetailsScreen(nav: Nav, key: String) {
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(C.Bg.copy(alpha = 0.25f), C.Bg.copy(alpha = 0.97f)), startX = 200f)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, C.Bg), startY = 500f)))
 
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 60.dp, end = 60.dp, top = 50.dp, bottom = 60.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = 60.dp, end = 60.dp, top = 50.dp, bottom = 60.dp)) {
             item {
                 Row {
                     Box(Modifier.width(230.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(C.Surface2)) {
@@ -124,14 +129,14 @@ fun DetailsScreen(nav: Nav, key: String) {
                                 t.isShow -> "تشغيل م${resumeFile.season ?: 1}ح${resumeFile.episode ?: 1}"
                                 else -> "تشغيل"
                             }
-                            PillButton(resumeLabel, Icons.Filled.PlayArrow, Modifier.focusRequester(playFocus), primary = true) { PlayerActivity.play(ctx, resumeFile.id) }
-                            if (resumeW != null && resumeW.positionMs > 30_000) PillButton("من البداية", Icons.Filled.Replay) { PlayerActivity.play(ctx, resumeFile.id, 0) }
+                            PillButton(resumeLabel, Icons.Filled.PlayArrow, Modifier.focusRequester(playFocus), primary = true, onFocus = keepTop) { PlayerActivity.play(ctx, resumeFile.id) }
+                            if (resumeW != null && resumeW.positionMs > 30_000) PillButton("من البداية", Icons.Filled.Replay, onFocus = keepTop) { PlayerActivity.play(ctx, resumeFile.id, 0) }
                             val fav = t.key in db.favorites
-                            PillButton(if (fav) "في المفضلة" else "مفضلة", if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) { lib.toggleFavorite(t.key) }
-                            PillButton("تعريف يدوي", Icons.Filled.Edit) { nav.go(Screen.Identify(t.key)) }
+                            PillButton(if (fav) "في المفضلة" else "مفضلة", if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, onFocus = keepTop) { lib.toggleFavorite(t.key) }
+                            PillButton("تعريف يدوي", Icons.Filled.Edit, onFocus = keepTop) { nav.go(Screen.Identify(t.key)) }
                             if (!t.isShow) {
                                 val w = db.watch[t.files.first().id]?.finished == true
-                                PillButton(if (w) "لم أشاهده" else "شاهدته", Icons.Filled.CheckCircle) { lib.markWatched(t.files.first().id, !w) }
+                                PillButton(if (w) "لم أشاهده" else "شاهدته", Icons.Filled.CheckCircle, onFocus = keepTop) { lib.markWatched(t.files.first().id, !w) }
                             }
                         }
                         resumeW?.takeIf { !it.finished && it.positionMs > 30_000 }?.let {

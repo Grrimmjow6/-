@@ -440,17 +440,14 @@ private fun VideoPanel(c: PlayerController, first: FocusRequester) {
             item { OptionRow("التباين", value = "${p.contrast}", onLeft = { p.contrast = (p.contrast - 2).coerceAtLeast(-50); c.applyEnhancementSoon() }, onRight = { p.contrast = (p.contrast + 2).coerceAtMost(50); c.applyEnhancementSoon() }) }
             item { OptionRow("تشبع الألوان", value = "${p.saturation}", onLeft = { p.saturation = (p.saturation - 4).coerceAtLeast(-50); c.applyEnhancementSoon() }, onRight = { p.saturation = (p.saturation + 4).coerceAtMost(50); c.applyEnhancementSoon() }) }
             item { OptionRow("إزالة التدرجات (Deband)", value = onOff(p.deband), onClick = { p.deband = !p.deband; c.applyEnhancementSoon() }) }
-            item { OptionRow("رفع الدقة", value = when (p.upscale) { 1 -> "1080p"; 2 -> "4K (2160p)"; else -> "إيقاف" },
-                description = "4K تجريبي: يحتاج شاشة 4K، ويرجع تلقائياً لو التلفزيون ما لحق",
-                onClick = { p.upscale = (p.upscale + 1) % 3; c.applyEnhancementSoon() }) }
+            item { OptionRow("رفع الدقة إلى 1080p", value = onOff(p.upscale > 0), description = "للفيديو الأقل من 1080p — التلفزيون يكمل الرفع إلى 4K بمعالجه",
+                onClick = { p.upscale = if (p.upscale > 0) 0 else 1; c.applyEnhancementSoon() }) }
         }
         item {
             val h = c.videoSize.height
             val note = when {
-                c.enhanceActive && c.upscaled4k -> "✓ يعمل الآن: الصورة مرفوعة إلى 4K (2160p)."
                 c.enhanceActive -> "✓ التحسين يعمل الآن على هذا الفيديو."
                 p.enhancePreset == 0 -> "التحسين متوقف — التشغيل مباشر بجودته الأصلية."
-                (p.upscale == 2 || p.enhancePreset == 7) && VideoEnhance.displayHeight < 2000 -> "شاشتك ليست 4K، لذلك يُرفع الفيديو إلى 1080p بدلاً من 4K."
                 h > 1088 -> "هذا الفيديو 4K: التحسين يتوقف تلقائياً لأن معالج التلفزيون يتولى الصورة وأثقل من أن يُعالج بدون تقطيع."
                 else -> "التحسين غير مفعّل لهذا الفيديو (HDR أو غير مدعوم على هذا الجهاز)."
             }
