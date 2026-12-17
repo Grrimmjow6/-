@@ -1,0 +1,32 @@
+{
+  "_note": "Tweets and replies collected 2026-12-17 via Monid (sft free X search/replies). Handles get blurred on screen.",
+  "tweets": {
+    "q_marry": {"handle":"CtTweetsME","name":"تساؤلات","date":"10 أكتوبر 2024","text":"#تساؤلات | ابي جواب صريح الممرض و الدكتور هل تتزوج وحده من دوامك بمجال الصحه ؟! ترضى تكون ممرضه او دكتوره ام لعيالك وزوجه لك","likes":69,"comments":91,"views":89849},
+    "q_wife": {"handle":"CtTweetsME","name":"تساؤلات","date":"23 نوفمبر 2023","text":"#تساؤلات | زوجتي تعمل في التمريض شغل مختلط واشوفها فاكه ميانه مع زملائها الذكور .. وانا قلبي يدقني كل ماشفتها كذا .. ايش الحل بالله عليكم","likes":41,"comments":137,"views":154935},
+    "moh_rules": {"handle":"SaudiNews50","name":"أخبار السعودية","date":"15 يناير 2024","text":"عاجل..\nوزارة الصحة تعتمد رسميًا ضوابط الزي الرسمي لكافة الموظفين في القطاع الصحي من الجنسين","likes":13915,"comments":3145,"views":10273512}
+  },
+  "replies": {
+    "marry_no_doctor": {"name":"طحسوه","text":"انا طبيب والله ما اقبل"},
+    "marry_NO": {"name":"سعود","text":"NO"},
+    "marry_yes": {"name":"زياد","text":"عااااادي وشي يشرفني"},
+    "marry_respect": {"name":"إبن شرفان","text":"وين المشكله ، المحترم محترم ."},
+    "seen_it": {"name":"just girl","text":"شفت البلاوي بعيني والله .. لبس ضيق وعطر وميكب وضحك"},
+    "like_wedding": {"name":"LILIT","text":"صدق بعضهم يروحون للدوام كأنهم رايحين زواج لبس ضيق و ميكب ثقيل واساور وعطور اوڤر","likes":75},
+    "zeena": {"name":"جواهر العلم","text":"المستشفيات أصبحت مكان للزينة والتبرج.","likes":71},
+    "apply_firmly": {"name":"Fahad","text":"قرارات موفقه اتمنى تطبيقه بحزم 👏🏻"},
+    "should_be_auto": {"name":"NAWAF","text":"قرارات كهذه من المفترض تطبق تلقائياً بدون فرض من وزارة الصحة","likes":159},
+    "fears_god": {"name":"محمد القحطاني","text":"اللي تبغى تحفظ نفسها وسمعه أهلها والله لو معها في العمل ١٠٠ رجل .. لأنها تخاف من الله قبل كل شئ","likes":23},
+    "her_hands": {"name":"None","text":"كل وحده وشخصيتها بيدها"},
+    "dress_behavior": {"name":"المغرد","text":"اهم شي لبسها وسلوكها مع الرجال"},
+    "defend_job": {"name":"Sami Abdulghani","text":"صيغة السؤال توحي وكأن الممارسة الصحية فيها منقصة أو عيب .. بلادنا تحتاج إلى عناصر نسائية في هذا المجال","likes":11}
+  },
+  "tiktok": {
+    "scrub-poccrates.mp4": {"src":"https://www.tiktok.com/@poccrates/video/7234135358592617735","views":6030566,"use":"03b scrub trend"},
+    "scrub-ad-la2s3.mp4": {"src":"https://www.tiktok.com/@la2s3/video/7654927954585652487","use":"03b scrub ad"},
+    "dance-olima.mp4": {"src":"https://www.tiktok.com/@olima_omega/video/7395249172766592289","views":2211960,"use":"02 viral dance"},
+    "dance-ymorii.mp4": {"src":"https://www.tiktok.com/@ymorii/video/7202930281098005765","use":"02 viral dance"},
+    "drama-blinx.mp4": {"src":"https://www.tiktok.com/@blinxnow/video/7713692265016855816","use":"02 drama image"},
+    "honored-nurse-hafr.mp4": {"src":"https://www.tiktok.com/@adeil.ksa/video/7273048739395161351","use":"01/02 silent workers"},
+    "dont-marry-nurse-noha.mp4": {"src":"https://www.tiktok.com/@nohaahmed_official/video/7666531848243121429","use":"00 opening"}
+  }
+}
