@@ -3,6 +3,7 @@ import { AbsoluteFill, Audio, Composition, continueRender, delayRender, Sequence
 import { C, F, Paper } from "./kit";
 import * as X from "./extras";
 import * as V from "./short";
+import * as V2 from "./short2";
 import * as S from "./scenes";
 import * as K from "./cutouts";
 
@@ -62,10 +63,25 @@ const plan = (ids: string[], withTitle: boolean, tail: number): Plan => {
 };
 
 const FULL = plan(SECTIONS.map(([id]) => id), true, TAIL);
-const SHORT_IDS = ["00", "03b", "06k"];
-const VSCENE: Record<string, [React.FC, S.Sfx[]]> = { "00": [V.V00, V.V00sfx], "03b": [V.V03b, V.V03bsfx], "06k": [V.V06k, V.V06ksfx] };
-const SHORT_BASE = plan(SHORT_IDS, false, 3.2);
-const SHORT: Plan = { ...SHORT_BASE, placed: SHORT_BASE.placed.map((p) => ({ ...p, Scene: VSCENE[p.id][0], sfx: VSCENE[p.id][1] })) };
+const VSCENE: Record<string, [React.FC, S.Sfx[]]> = {
+  "00": [V.V00, V.V00sfx], "03b": [V.V03b, V.V03bsfx], "06k": [V.V06k, V.V06ksfx],
+  "01": [V2.V01, [...S.S01sfx, ...X.ExtraSfx["01"]]], "02": [V2.V02, [...S.S02sfx, ...X.ExtraSfx["02"]]], "03": [V2.V03, [...S.S03sfx, ...X.ExtraSfx["03"]]],
+  "04": [V2.V04, [...S.S04sfx, ...X.ExtraSfx["04"]]], "05": [V2.V05, [...S.S05sfx, ...X.ExtraSfx["05"]]], "06a": [V2.V06a, [...S.S06asfx, ...X.ExtraSfx["06a"]]],
+  "06c": [V2.V06c, [...S.S06csfx, ...X.ExtraSfx["06c"]]], "07": [V2.V07, [...S.S07sfx, ...X.ExtraSfx["07"]]], "07b": [V2.V07b, K.S07bsfx], "08": [S.S08, S.S08sfx],
+};
+const vplan = (ids: string[]): Plan => {
+  const base = plan(ids, false, 3.2);
+  return { ...base, placed: base.placed.map((p) => ({ ...p, Scene: VSCENE[p.id][0], sfx: VSCENE[p.id][1] })) };
+};
+// [composition id, sections]
+const SHORTS: [string, string[]][] = [
+  ["Short", ["00", "03b", "06k"]],
+  ["Short2", ["01", "02", "03"]],
+  ["Short3", ["04", "05", "06a"]],
+  ["Short4", ["06c", "07"]],
+  ["Short5", ["07b", "08"]],
+];
+const SHORT_PLANS: Record<string, Plan> = Object.fromEntries(SHORTS.map(([id, ids]) => [id, vplan(ids)]));
 
 const FONTS: [string, string, string][] = [
   ["Tajawal", "fonts/Tajawal-Medium.ttf", "500"], ["Tajawal", "fonts/Tajawal-Bold.ttf", "700"], ["Tajawal", "fonts/Tajawal-ExtraBold.ttf", "800"],
@@ -121,8 +137,9 @@ const Episode: React.FC = () => {
 };
 
 /** Native 9:16 Short: the sections re-laid out for a phone screen, with captions. */
-const Short: React.FC = () => {
+const Short: React.FC<{ sid: string }> = ({ sid }) => {
   useFonts();
+  const SHORT = SHORT_PLANS[sid];
   const { fps } = useVideoConfig();
   const t = useCurrentFrame() / fps;
   const endAt = SHORT.total - 3.0;
@@ -151,6 +168,8 @@ const Short: React.FC = () => {
 export const RemotionRoot: React.FC = () => (
   <>
     <Composition id="Episode" component={Episode} durationInFrames={Math.round(FULL.total * FPS)} fps={FPS} width={1920} height={1080} />
-    <Composition id="Short" component={Short} durationInFrames={Math.round(SHORT.total * FPS)} fps={FPS} width={1080} height={1920} />
+    {SHORTS.map(([id]) => (
+      <Composition key={id} id={id} component={Short} defaultProps={{ sid: id }} durationInFrames={Math.round(SHORT_PLANS[id].total * FPS)} fps={FPS} width={1080} height={1920} />
+    ))}
   </>
 );

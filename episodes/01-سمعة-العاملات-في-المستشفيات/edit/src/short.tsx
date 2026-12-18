@@ -7,6 +7,7 @@ import { Balance, Lens, Patients, Priorities, Scrub, Sticker } from "./cutouts";
 import type { Sfx } from "./scenes";
 import social from "../../assets/social.json";
 import words from "../../voice/words.json";
+import aligned from "../../assets/captions.json";
 
 const tw = social.tweets;
 const rp = social.replies;
@@ -193,7 +194,14 @@ const W00: W[] = [["«أبي", 0], ["أتزوج…", 0.26], ["بس", 0.94], ["ب
 const W06k: W[] = [["«السكراب", 0], ["الواسع", 0.56], ["هيلق…", 1.02], ["ومو", 1.56], ["كشخة؟»", 2.04], ["كممرضة،", 2.94], ["وكعاملة", 4.02], ["في", 4.6], ["القطاع", 4.72], ["الصحي،", 5.06], ["هذا", 5.8], ["آخر", 6.26], ["شي", 6.74], ["تفكرين", 6.9], ["فيه!", 7.44], ["لأنك", 8.02], ["تشتغلين", 8.4], ["لوجه", 8.96], ["الله،", 9.34], ["ثم", 9.82], ["لمساعدة", 10.2], ["المرضى…", 10.88], ["مو", 11.64], ["عشان", 11.82], ["تبهرين", 12.1], ["أحد،", 12.52], ["ولا", 12.94], ["عشان", 13.18], ["تستعرضين.", 13.5], ["وما", 14.38], ["أتوقع", 14.82], ["وحدة", 15.42], ["شريفة", 15.76], ["تضحي", 16.44], ["بانكشاف", 16.96], ["ولو", 17.48], ["١٪", 17.7], ["من", 18.68], ["مفاتنها…", 18.86], ["بس", 19.7], ["عشان", 19.98], ["تطلع", 20.2], ["كشخة", 20.58], ["وأنيقة.", 21.1], ["والمرضى", 21.76], ["يدورون", 22.94], ["على", 23.4], ["اللي", 23.56], ["يثقون", 23.74], ["فيه", 24.32], ["وفي", 24.6], ["شغله…", 24.84], ["مو", 25.34], ["على", 25.68], ["اللي", 25.86], ["لبسه", 26.02], ["أحلى.", 26.42]];
 const fromJson = (id: string): W[] =>
   ((words as Record<string, { text: string; start: number }[]>)[id] ?? []).filter((w) => !w.text.startsWith("[")).map((w) => [w.text, w.start]);
-const WORDS: Record<string, W[]> = { "00": W00, "03b": fromJson("03b"), "06k": W06k };
+const W06 = fromJson("06");
+const WORDS: Record<string, W[]> = {
+  "00": W00, "06k": W06k,
+  "01": fromJson("01"), "02": fromJson("02"), "03": fromJson("03"), "03b": fromJson("03b"), "04": fromJson("04"), "05": fromJson("05"), "07": fromJson("07"),
+  "06a": W06.filter(([, s]) => s < 7.2),
+  "06c": W06.filter(([, s]) => s >= 7.2).map(([w, s]) => [w, Math.round((s - 7.2) * 100) / 100] as W),
+  "07b": (aligned as unknown as Record<string, W[]>)["07b"], "08": (aligned as unknown as Record<string, W[]>)["08"],
+};
 
 /** Group words into short lines: at most 4 words, broken at punctuation or a pause. */
 const chunks = (ws: W[], end: number) => {
@@ -209,7 +217,7 @@ const chunks = (ws: W[], end: number) => {
 };
 
 // beats whose big on-screen text already says the line
-const HIDE: Record<string, [number, number][]> = { "00": [[9.1, 14.1]] };
+const HIDE: Record<string, [number, number][]> = { "00": [[9.1, 14.1]], "05": [[15.8, 99]], "06c": [[18.7, 99]], "08": [[0, 99]] };
 
 export const Captions: React.FC<{ id: string; voice: number }> = ({ id, voice }) => {
   const t = useT();

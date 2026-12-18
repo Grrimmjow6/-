@@ -206,7 +206,7 @@ export const S06k: React.FC = () => (
 export const S06ksfx: Sfx[] = [[0.05, "whoosh"], [0.3, "pop"], [0.6, "whoosh", 0.35], [1.0, "pop"], [2.0, "pop"], [3.1, "pop"], [3.6, "whoosh"], [6.5, "whoosh", 0.35], [7.0, "stamp", 0.8], [8.96, "pop"], [9.0, "marker"], [10.24, "pop"], [10.4, "pop", 0.3], [10.55, "pop", 0.3], [12.08, "pop"], [12.5, "marker"], [13.52, "pop"], [13.9, "marker"], [15.8, "marker"], [16.4, "whoosh"], [17.9, "boom", 0.5], [20.5, "counter", 0.35], [22.2, "pop"], [22.96, "whoosh"], [23.88, "pop"], [24.64, "pop"], [26.12, "pop"], [26.4, "marker"]];
 
 /* ───────────── 07b: a tribute ───────────── */
-const Layer: React.FC<{ at: number; i: number }> = ({ at, i }) => {
+export const Layer: React.FC<{ at: number; i: number }> = ({ at, i }) => {
   const p = useIn(at, 12, 170);
   const t = useT();
   if (t < at) return null;
@@ -218,7 +218,7 @@ const Layer: React.FC<{ at: number; i: number }> = ({ at, i }) => {
   );
 };
 
-const Strike: React.FC<{ at: number; crossAt: number; text: string; x: number; y: number; rot?: number }> = ({ at, crossAt, text, x, y, rot = -3 }) => {
+export const Strike: React.FC<{ at: number; crossAt: number; text: string; x: number; y: number; rot?: number }> = ({ at, crossAt, text, x, y, rot = -3 }) => {
   const p = useIn(at, 12, 170);
   const t = useT();
   if (t < at) return null;

@@ -204,7 +204,7 @@ export const S03: React.FC = () => (
 export const S03sfx: Sfx[] = [[0.2, "stamp", 1], [1.9, "whoosh"], [2.0, "pop"], [4.0, "pop"], [5.9, "pop"], [7.2, "pop"], [10.0, "whoosh"], [10.6, "counter", 0.4], [11.2, "pop"], [12.1, "pop"], [13.1, "pop"], [15.6, "pop"], [16.9, "boom", 0.5]];
 
 /** 100 people as dots: a few red ones, and then the red spreads to everyone's reputation. */
-const Dots: React.FC<{ at: number; redAt: number }> = ({ at, redAt }) => {
+export const Dots: React.FC<{ at: number; redAt: number }> = ({ at, redAt }) => {
   const t = useT();
   const reds = new Set([7, 23, 48, 61, 86]);
   return (
