@@ -12,7 +12,7 @@ const H: React.FC<{ children: React.ReactNode; size?: number; style?: React.CSSP
 );
 
 /** A cutout that pops in with overshoot, wobbles gently, and can be crossed out. */
-const Sticker: React.FC<{ at: number; x: number; y: number; size?: number; rot?: number; cross?: number; out?: number; children: React.ReactNode; label?: string }> = ({ at, x, y, size = 200, rot = 0, cross, out, children, label }) => {
+export const Sticker: React.FC<{ at: number; x: number; y: number; size?: number; rot?: number; cross?: number; out?: number; children: React.ReactNode; label?: string }> = ({ at, x, y, size = 200, rot = 0, cross, out, children, label }) => {
   const t = useT();
   const p = useIn(at, 9, 200);
   const o = out ? ramp(t, out, out + 0.3) : 0;
