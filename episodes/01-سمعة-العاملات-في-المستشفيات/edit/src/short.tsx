@@ -219,11 +219,12 @@ export const Captions: React.FC<{ id: string; voice: number }> = ({ id, voice })
   const p = ramp(t, c.from - 0.05, c.from + 0.12);
   return (
     <div style={{ position: "absolute", top: 1300, left: 40, right: 40, display: "flex", justifyContent: "center" }}>
-      <div style={{ direction: "rtl", background: "rgba(23,23,26,.92)", borderRadius: 26, padding: "16px 34px", transform: `scale(${0.85 + 0.15 * p})`, opacity: p, boxShadow: "0 14px 30px rgba(0,0,0,.25)", textAlign: "center" }}>
+      <div style={{ direction: "rtl", fontFamily: F.ui, fontWeight: 800, fontSize: 70, lineHeight: 1.35, wordSpacing: 10, background: "rgba(23,23,26,.92)", borderRadius: 26, padding: "16px 34px", transform: `scale(${0.85 + 0.15 * p})`, opacity: p, boxShadow: "0 14px 30px rgba(0,0,0,.25)", textAlign: "center" }}>
         {c.words.map(([w, s], i) => {
           const on = t >= s - 0.03;
           const now = on && (i === c.words.length - 1 || t < c.words[i + 1][1]);
-          return <span key={i} style={{ fontFamily: F.ui, fontWeight: 800, fontSize: 70, color: now ? C.gold : on ? C.white : "rgba(255,255,255,.45)", margin: "0 9px", lineHeight: 1.35 }}>{w}</span>;
+          // plain spaces between the words: a margin on each span breaks Arabic letter joining in Chrome
+          return <React.Fragment key={i}>{i ? " " : null}<span style={{ color: now ? C.gold : on ? C.white : "rgba(255,255,255,.45)" }}>{w}</span></React.Fragment>;
         })}
       </div>
     </div>
