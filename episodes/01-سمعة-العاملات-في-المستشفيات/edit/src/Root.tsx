@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AbsoluteFill, Audio, Composition, continueRender, delayRender, Sequence, staticFile, useCurrentFrame, useVideoConfig, interpolate } from "remotion";
 import { C, F, Paper } from "./kit";
 import * as X from "./extras";
+import * as V from "./short";
 import * as S from "./scenes";
 import * as K from "./cutouts";
 
@@ -62,7 +63,9 @@ const plan = (ids: string[], withTitle: boolean, tail: number): Plan => {
 
 const FULL = plan(SECTIONS.map(([id]) => id), true, TAIL);
 const SHORT_IDS = ["00", "03b", "06k"];
-const SHORT = plan(SHORT_IDS, false, 3.2);
+const VSCENE: Record<string, [React.FC, S.Sfx[]]> = { "00": [V.V00, V.V00sfx], "03b": [V.V03b, V.V03bsfx], "06k": [V.V06k, V.V06ksfx] };
+const SHORT_BASE = plan(SHORT_IDS, false, 3.2);
+const SHORT: Plan = { ...SHORT_BASE, placed: SHORT_BASE.placed.map((p) => ({ ...p, Scene: VSCENE[p.id][0], sfx: VSCENE[p.id][1] })) };
 
 const FONTS: [string, string, string][] = [
   ["Tajawal", "fonts/Tajawal-Medium.ttf", "500"], ["Tajawal", "fonts/Tajawal-Bold.ttf", "700"], ["Tajawal", "fonts/Tajawal-ExtraBold.ttf", "800"],
@@ -84,18 +87,19 @@ const Sfxs: React.FC<{ list: S.Sfx[] }> = ({ list }) => {
   ))}</>;
 };
 
-const Timeline: React.FC<{ p: Plan; audio?: boolean }> = ({ p, audio = true }) => {
+const Timeline: React.FC<{ p: Plan; audio?: boolean; extras?: boolean; captions?: boolean }> = ({ p, audio = true, extras = true, captions = false }) => {
   const { fps } = useVideoConfig();
   const fr = (s: number) => Math.round(s * fps);
   return (
     <>
       <Paper />
       {p.placed.map((s) => {
-        const Ex = X.Extra[s.id];
+        const Ex = extras ? X.Extra[s.id] : undefined;
         return (
           <Sequence key={s.id} from={fr(s.start)} durationInFrames={fr(s.len)} name={`sec ${s.id}`}>
             <s.Scene />
             {Ex ? <Ex /> : null}
+            {captions ? <V.Captions id={s.id} voice={s.voice} /> : null}
             {audio ? <><Audio src={staticFile(`voice/${s.id}.mp3`)} /><Sfxs list={s.sfx} /></> : null}
           </Sequence>
         );
@@ -116,41 +120,28 @@ const Episode: React.FC = () => {
   return <AbsoluteFill style={{ background: "#000" }}><Timeline p={FULL} /></AbsoluteFill>;
 };
 
-/** Vertical cut for Shorts: the 16:9 frame sits in the middle of a 9:16 page with a hook on top. */
+/** Native 9:16 Short: the sections re-laid out for a phone screen, with captions. */
 const Short: React.FC = () => {
   useFonts();
   const { fps } = useVideoConfig();
-  const f = useCurrentFrame();
-  const t = f / fps;
-  const k = 1080 / 1920; // the whole 16:9 frame, nothing cropped
-  const W = 1920 * k, Hh = 1080 * k;
-  const pin = interpolate(t, [0.1, 0.6], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const t = useCurrentFrame() / fps;
   const endAt = SHORT.total - 3.0;
   const endP = interpolate(t, [endAt, endAt + 0.5], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  const prog = Math.min(1, t / SHORT.total);
+  const prog = Math.min(1, t / endAt);
   return (
     <AbsoluteFill style={{ background: C.paper }}>
-      <Paper />
-      <div style={{ position: "absolute", top: 230, left: 60, right: 60, textAlign: "center", direction: "rtl", opacity: pin, transform: `translateY(${(1 - pin) * -40}px)` }}>
-        <div style={{ fontFamily: F.ui, fontWeight: 700, fontSize: 44, color: C.mute }}>سمعة الممرضات</div>
-        <div style={{ fontFamily: F.kufi, fontWeight: 700, fontSize: 92, color: C.ink, lineHeight: 1.3 }}>سكراب شغل…<br /><span style={{ color: C.red }}>ولا موضة؟</span></div>
-      </div>
-      <div style={{ position: "absolute", top: 660, left: 0, width: 1080, height: Hh, overflow: "hidden", borderTop: `6px solid ${C.ink}`, borderBottom: `6px solid ${C.ink}` }}>
-        <div style={{ width: 1920, height: 1080, transform: `translateX(${(1080 - W) / 2}px) scale(${k})`, transformOrigin: "0 0", position: "relative" }}>
-          <Timeline p={SHORT} />
+      <Timeline p={SHORT} extras={false} captions />
+      <div style={{ position: "absolute", top: 70, left: 60, right: 60, display: "flex", alignItems: "center", gap: 20, direction: "rtl" }}>
+        <div style={{ fontFamily: F.ui, fontWeight: 800, fontSize: 34, color: C.ink, background: "rgba(255,253,248,.85)", padding: "4px 18px", borderRadius: 12, whiteSpace: "nowrap" }}>سمعة الممرضات</div>
+        <div style={{ flex: 1, height: 10, borderRadius: 5, background: "rgba(23,23,26,.14)" }}>
+          <div style={{ width: `${prog * 100}%`, height: "100%", borderRadius: 5, background: C.red, marginLeft: "auto" }} />
         </div>
-      </div>
-      <div style={{ position: "absolute", top: 1340, left: 90, right: 90, height: 12, borderRadius: 6, background: "rgba(23,23,26,.12)" }}>
-        <div style={{ width: `${prog * 100}%`, height: "100%", borderRadius: 6, background: C.red, marginLeft: "auto" }} />
-      </div>
-      <div style={{ position: "absolute", top: 1410, left: 60, right: 60, textAlign: "center", direction: "rtl", fontFamily: F.ui, fontWeight: 800, fontSize: 54, color: C.ink, opacity: 1 - endP }}>
-        الحلقة كاملة على القناة 👆
       </div>
       {endP > 0 ? (
         <AbsoluteFill style={{ background: C.ink, opacity: endP, alignItems: "center", justifyContent: "center", direction: "rtl", textAlign: "center" }}>
-          <div style={{ fontFamily: F.ui, fontWeight: 700, fontSize: 52, color: C.gold }}>الحلقة كاملة</div>
-          <div style={{ fontFamily: F.kufi, fontWeight: 700, fontSize: 120, color: C.paper, lineHeight: 1.3 }}>سمعة الممرضات</div>
-          <div style={{ fontFamily: F.ui, fontWeight: 800, fontSize: 56, color: C.paper, marginTop: 30 }}>على القناة 👆</div>
+          <div style={{ fontFamily: F.ui, fontWeight: 700, fontSize: 60, color: C.gold }}>الحلقة كاملة</div>
+          <div style={{ fontFamily: F.kufi, fontWeight: 700, fontSize: 130, color: C.paper, lineHeight: 1.3 }}>سمعة<br />الممرضات</div>
+          <div style={{ fontFamily: F.ui, fontWeight: 800, fontSize: 64, color: C.paper, marginTop: 40 }}>على القناة 👆</div>
         </AbsoluteFill>
       ) : null}
     </AbsoluteFill>

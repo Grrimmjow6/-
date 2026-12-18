@@ -70,7 +70,7 @@ const Bed: React.FC<{ face: string }> = ({ face }) => (
   </svg>
 );
 
-const Patients: React.FC<{ at: number; x: number; y: number; size?: number }> = ({ at, x, y, size = 230 }) => (
+export const Patients: React.FC<{ at: number; x: number; y: number; size?: number }> = ({ at, x, y, size = 230 }) => (
   <>
     <Sticker at={at} x={x} y={y} size={size} rot={-4}><Bed face="🤒" /></Sticker>
     <Sticker at={at + 0.15} x={x + size * 0.95} y={y + 30} size={size} rot={3}><Bed face="🤕" /></Sticker>
@@ -79,7 +79,7 @@ const Patients: React.FC<{ at: number; x: number; y: number; size?: number }> = 
 );
 
 /** Magnifier that sweeps across the patients. */
-const Lens: React.FC<{ at: number; x0: number; x1: number; y: number }> = ({ at, x0, x1, y }) => {
+export const Lens: React.FC<{ at: number; x0: number; x1: number; y: number }> = ({ at, x0, x1, y }) => {
   const t = useT();
   const p = useIn(at, 12, 160);
   if (t < at) return null;
@@ -96,7 +96,7 @@ const Lens: React.FC<{ at: number; x0: number; x1: number; y: number }> = ({ at,
 };
 
 /** Balance: modesty (heavy) vs "looking sharp" (light). */
-const Balance: React.FC<{ at: number; lightAt: number }> = ({ at, lightAt }) => {
+export const Balance: React.FC<{ at: number; lightAt: number; x?: number; y?: number }> = ({ at, lightAt, x = 160, y = 300 }) => {
   const t = useT();
   const p = useIn(at, 12, 140);
   const tilt = 14 * ramp(t, lightAt, lightAt + 0.8);
@@ -111,7 +111,7 @@ const Balance: React.FC<{ at: number; lightAt: number }> = ({ at, lightAt }) => 
     </g>
   );
   return (
-    <div style={{ position: "absolute", left: 160, top: 300, width: 600, height: 520, transform: `scale(${p})`, transformOrigin: "50% 100%", filter: STICKER }}>
+    <div style={{ position: "absolute", left: x, top: y, width: 600, height: 520, transform: `scale(${p})`, transformOrigin: "50% 100%", filter: STICKER }}>
       <svg viewBox="0 0 600 520" width="100%" height="100%">
         <rect x="285" y="120" width="30" height="340" fill={C.ink} />
         <rect x="200" y="450" width="200" height="30" rx="10" fill={C.ink} />
@@ -124,12 +124,12 @@ const Balance: React.FC<{ at: number; lightAt: number }> = ({ at, lightAt }) => 
 };
 
 /** Priority list where "الكشخة" sinks to the bottom. */
-const Priorities: React.FC<{ at: number; sinkAt: number }> = ({ at, sinkAt }) => {
+export const Priorities: React.FC<{ at: number; sinkAt: number; x?: number; y?: number; w?: number }> = ({ at, sinkAt, x = 200, y = 250, w = 640 }) => {
   const t = useT();
   const s = ramp(t, sinkAt, sinkAt + 0.7);
   const rows = ["المريض", "الأمانة", "الشغل"];
   return (
-    <Card at={at} x={200} y={250} w={640} rot={-2} pad={34} tape>
+    <Card at={at} x={x} y={y} w={w} rot={-2} pad={34} tape>
       <div style={{ direction: "rtl", position: "relative", height: 4 * 96 + 70 }}>
         <H size={40} style={{ color: C.mute, marginBottom: 14 }}>أولوياتك في الدوام:</H>
         {rows.map((r, i) => (
