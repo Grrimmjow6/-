@@ -74,14 +74,13 @@ const vplan = (ids: string[]): Plan => {
   return { ...base, placed: base.placed.map((p) => ({ ...p, Scene: VSCENE[p.id][0], sfx: VSCENE[p.id][1] })) };
 };
 // [composition id, sections]
-const SHORTS: [string, string[]][] = [
-  ["Short", ["00", "03b", "06k"]],
-  ["Short2", ["01", "02", "03"]],
-  ["Short3", ["04", "05", "06a"]],
-  ["Short4", ["06c", "07"]],
-  ["Short5", ["07b", "08"]],
+// [composition id, sections, part label, end card]
+const SHORTS: [string, string[], string, [string, string, string]][] = [
+  ["Part1", ["00", "01", "02", "03", "03b", "04"], "الجزء ١", ["يتبع…", "الجزء الثاني", "على القناة 👆"]],
+  ["Part2", ["05", "06a", "06k", "06c", "07", "07b", "08"], "الجزء ٢", ["الحلقة كاملة", "سمعة الممرضات", "على القناة 👆"]],
 ];
 const SHORT_PLANS: Record<string, Plan> = Object.fromEntries(SHORTS.map(([id, ids]) => [id, vplan(ids)]));
+const SHORT_META = Object.fromEntries(SHORTS.map(([id, , part, end]) => [id, { part, end }]));
 
 const FONTS: [string, string, string][] = [
   ["Tajawal", "fonts/Tajawal-Medium.ttf", "500"], ["Tajawal", "fonts/Tajawal-Bold.ttf", "700"], ["Tajawal", "fonts/Tajawal-ExtraBold.ttf", "800"],
@@ -140,6 +139,7 @@ const Episode: React.FC = () => {
 const Short: React.FC<{ sid: string }> = ({ sid }) => {
   useFonts();
   const SHORT = SHORT_PLANS[sid];
+  const { part, end } = SHORT_META[sid];
   const { fps } = useVideoConfig();
   const t = useCurrentFrame() / fps;
   const endAt = SHORT.total - 3.0;
@@ -149,16 +149,16 @@ const Short: React.FC<{ sid: string }> = ({ sid }) => {
     <AbsoluteFill style={{ background: C.paper }}>
       <Timeline p={SHORT} extras={false} captions />
       <div style={{ position: "absolute", top: 70, left: 60, right: 60, display: "flex", alignItems: "center", gap: 20, direction: "rtl" }}>
-        <div style={{ fontFamily: F.ui, fontWeight: 800, fontSize: 34, color: C.ink, background: "rgba(255,253,248,.85)", padding: "4px 18px", borderRadius: 12, whiteSpace: "nowrap" }}>سمعة الممرضات</div>
+        <div style={{ fontFamily: F.ui, fontWeight: 800, fontSize: 34, color: C.ink, background: "rgba(255,253,248,.85)", padding: "4px 18px", borderRadius: 12, whiteSpace: "nowrap" }}>سمعة الممرضات · {part}</div>
         <div style={{ flex: 1, height: 10, borderRadius: 5, background: "rgba(23,23,26,.14)" }}>
           <div style={{ width: `${prog * 100}%`, height: "100%", borderRadius: 5, background: C.red, marginLeft: "auto" }} />
         </div>
       </div>
       {endP > 0 ? (
         <AbsoluteFill style={{ background: C.ink, opacity: endP, alignItems: "center", justifyContent: "center", direction: "rtl", textAlign: "center" }}>
-          <div style={{ fontFamily: F.ui, fontWeight: 700, fontSize: 60, color: C.gold }}>الحلقة كاملة</div>
-          <div style={{ fontFamily: F.kufi, fontWeight: 700, fontSize: 130, color: C.paper, lineHeight: 1.3 }}>سمعة<br />الممرضات</div>
-          <div style={{ fontFamily: F.ui, fontWeight: 800, fontSize: 64, color: C.paper, marginTop: 40 }}>على القناة 👆</div>
+          <div style={{ fontFamily: F.ui, fontWeight: 700, fontSize: 60, color: C.gold }}>{end[0]}</div>
+          <div style={{ fontFamily: F.kufi, fontWeight: 700, fontSize: 130, color: C.paper, lineHeight: 1.3, maxWidth: 800 }}>{end[1]}</div>
+          <div style={{ fontFamily: F.ui, fontWeight: 800, fontSize: 64, color: C.paper, marginTop: 40 }}>{end[2]}</div>
         </AbsoluteFill>
       ) : null}
     </AbsoluteFill>
