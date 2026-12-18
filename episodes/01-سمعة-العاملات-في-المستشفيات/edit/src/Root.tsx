@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AbsoluteFill, Audio, Composition, continueRender, delayRender, Sequence, staticFile, useVideoConfig, interpolate } from "remotion";
 import { Paper } from "./kit";
 import * as S from "./scenes";
+import * as K from "./cutouts";
 
 const FPS = 30;
 
@@ -14,8 +15,11 @@ const SECTIONS: [string, number, number, React.FC, S.Sfx[]][] = [
   ["03b", 22.52, 0.5, S.S03b, S.S03bsfx],
   ["04", 20.69, 0.5, S.S04, S.S04sfx],
   ["05", 19.96, 0.5, S.S05, S.S05sfx],
-  ["06", 30.12, 0.5, S.S06, S.S06sfx],
-  ["07", 14.11, 1.2, S.S07, S.S07sfx],
+  ["06a", 7.24, 0.3, S.S06a, S.S06asfx],
+  ["06k", 26.83, 0.5, K.S06k, K.S06ksfx],
+  ["06c", 22.91, 0.5, S.S06c, S.S06csfx],
+  ["07", 14.11, 0.8, S.S07, S.S07sfx],
+  ["07b", 36.36, 1.4, K.S07b, K.S07bsfx],
   ["08", 19.57, 0, S.S08, S.S08sfx],
 ];
 const HEAD = 0.3, TITLE = 2.6, TAIL = 4.0;
@@ -35,7 +39,7 @@ const TOTAL = cur + TAIL;
 // quieter music under the verses and the ending
 const QUIET: [number, number][] = [];
 const at = (id: string) => placed.find((p) => p.id === id)!.start;
-QUIET.push([at("05") + 15.8, at("05") + 19.96], [at("06") + 25.9, at("06") + 30.12]);
+QUIET.push([at("05") + 15.8, at("05") + 19.96], [at("06c") + 18.7, at("06c") + 22.91]);
 
 const musicVolume = (f: number) => {
   const t = f / FPS;
@@ -83,7 +87,7 @@ const Episode: React.FC = () => {
           <Sequence key={i} from={fr(t)} durationInFrames={fr(2)} layout="none"><Audio src={staticFile(`sfx/${n}.mp3`)} volume={(v ?? 0.45) * 0.8} /></Sequence>
         ))}
       </Sequence>
-      <Audio src={staticFile("music/bed.mp3")} volume={musicVolume} />
+      <Audio src={staticFile("music/bed-long.mp3")} volume={musicVolume} />
     </AbsoluteFill>
   );
 };

@@ -379,7 +379,7 @@ const QA: React.FC<{ n: string; q: string; qAt: number; children: React.ReactNod
   <>
     <Card at={qAt} x={210} y={150} w={1500} rot={-1} pad={36} bg={C.ink}>
       <div style={{ direction: "rtl", display: "flex", alignItems: "center", gap: 28 }}>
-        <div style={{ fontFamily: F.kufi, fontSize: 40, color: C.gold, whiteSpace: "nowrap" }}>اعتراض {n}/٤</div>
+        <div style={{ fontFamily: F.kufi, fontSize: 40, color: C.gold, whiteSpace: "nowrap" }}>اعتراض {n}/٥</div>
         <div style={{ fontFamily: F.ui, fontWeight: 800, fontSize: 76, color: C.white }}>«{q}»</div>
       </div>
     </Card>
@@ -387,41 +387,48 @@ const QA: React.FC<{ n: string; q: string; qAt: number; children: React.ReactNod
   </>
 );
 
-export const S06: React.FC = () => (
+export const S06a: React.FC = () => (
   <>
     <Chip n="٧" label="الاعتراضات" />
-    <Beat from={0} to={7.4}>
+    <Beat from={0} to={7.0}>
       <QA n="١" q="اللبس الواسع يعيق الشغل؟" qAt={0.1}>
         <Fade at={2.2}><H size={76}>آلاف الطبيبات يشتغلون بلبس محتشم</H></Fade>
         <Fade at={4.6}><H size={60} style={{ color: C.mute }}>في الطوارئ والعمليات…</H></Fade>
         <Fade at={6.2}><H size={84} style={{ color: C.teal }}>وما تعطل شي.</H></Fade>
       </QA>
     </Beat>
-    <Beat from={7.5} to={13.0}>
-      <QA n="٢" q="حرية شخصية؟" qAt={7.6}>
-        <Fade at={8.5}><H size={72}>في مكان العمل فيه <Mark at={9.6} color={C.teal}>نظام وقعتي عليه</Mark></H></Fade>
-        <Fade at={10.9}><H size={72}>وفوقه <Mark at={11.7}>حكم شرعي</Mark> مو اختياري</H></Fade>
+  </>
+);
+export const S06asfx: Sfx[] = [[0.1, "whoosh"], [2.2, "pop"], [6.2, "pop"]];
+
+export const S06c: React.FC = () => (
+  <>
+    <Chip n="٧" label="الاعتراضات" still />
+    <Beat from={0.1} to={5.8}>
+      <QA n="٣" q="حرية شخصية؟" qAt={0.3}>
+        <Fade at={1.3}><H size={72}>في مكان العمل فيه <Mark at={2.4} color={C.teal}>نظام وقعتي عليه</Mark></H></Fade>
+        <Fade at={3.7}><H size={72}>وفوقه <Mark at={4.5}>حكم شرعي</Mark> مو اختياري</H></Fade>
       </QA>
     </Beat>
-    <Beat from={13.1} to={19.9}>
-      <QA n="٣" q="المشكلة في عين الرجال؟" qAt={13.2}>
-        <Fade at={15.3}><H size={72}>صح… والرجل مأمور <Mark at={16.3} color={C.teal}>يغض بصره</Mark></H></Fade>
-        <Fade at={17.3}><H size={84}>بس مسؤوليته… <Mark at={18.7}>ما تلغي مسؤوليتك</Mark></H></Fade>
+    <Beat from={5.9} to={12.7}>
+      <QA n="٤" q="المشكلة في عين الرجال؟" qAt={6.0}>
+        <Fade at={8.1}><H size={72}>صح… والرجل مأمور <Mark at={9.1} color={C.teal}>يغض بصره</Mark></H></Fade>
+        <Fade at={10.1}><H size={84}>بس مسؤوليته… <Mark at={11.5}>ما تلغي مسؤوليتك</Mark></H></Fade>
       </QA>
     </Beat>
-    <Beat from={20.0} to={25.8}>
-      <QA n="٤" q="الزمالة تحتاج تواصل؟" qAt={20.1}>
-        <Fade at={21.8}><H size={80}>أكيد، بس فيه فرق…</H></Fade>
+    <Beat from={12.8} to={18.6}>
+      <QA n="٥" q="الزمالة تحتاج تواصل؟" qAt={12.9}>
+        <Fade at={14.6}><H size={80}>أكيد، بس فيه فرق…</H></Fade>
         <div style={{ display: "flex", justifyContent: "center", gap: 50, marginTop: 30 }}>
-          <Fade at={23.2}><Pill>كلام الشغل</Pill></Fade>
-          <Fade at={24.2}><Pill red>كلام يفتح أبواب</Pill></Fade>
+          <Fade at={16.0}><Pill>كلام الشغل</Pill></Fade>
+          <Fade at={17.0}><Pill red>كلام يفتح أبواب</Pill></Fade>
         </div>
       </QA>
     </Beat>
-    <Beat from={25.9} to={30.2}><Verse at={25.9} text="﴿فَلَا تَخْضَعْنَ بِالْقَوْلِ فَيَطْمَعَ الَّذِي فِي قَلْبِهِ مَرَضٌ﴾" ref_="سورة الأحزاب · ٣٢" /></Beat>
+    <Beat from={18.7} to={23.0}><Verse at={18.7} text="﴿فَلَا تَخْضَعْنَ بِالْقَوْلِ فَيَطْمَعَ الَّذِي فِي قَلْبِهِ مَرَضٌ﴾" ref_="سورة الأحزاب · ٣٢" /></Beat>
   </>
 );
-export const S06sfx: Sfx[] = [[0.1, "whoosh"], [2.2, "pop"], [6.2, "pop"], [7.6, "whoosh"], [9.6, "marker"], [11.7, "marker"], [13.2, "whoosh"], [16.3, "marker"], [18.7, "marker"], [20.1, "whoosh"], [23.2, "pop"], [24.2, "pop"], [25.9, "whoosh", 0.5]];
+export const S06csfx: Sfx[] = [[0.3, "whoosh"], [2.4, "marker"], [4.5, "marker"], [6.0, "whoosh"], [9.1, "marker"], [11.5, "marker"], [12.9, "whoosh"], [16.0, "pop"], [17.0, "pop"], [18.7, "whoosh", 0.5]];
 
 /* ───────────── 07 who is responsible ───────────── */
 const Who: React.FC<{ at: number; x: number; title: string; sub: string; dimAt: number }> = ({ at, x, title, sub, dimAt }) => {

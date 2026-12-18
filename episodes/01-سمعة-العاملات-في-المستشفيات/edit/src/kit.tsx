@@ -142,8 +142,9 @@ export const Stamp: React.FC<{ at: number; text: string; x: number; y: number; s
 };
 
 /** Section label in the corner. */
-export const Chip: React.FC<{ n: string; label: string }> = ({ n, label }) => {
-  const p = useIn(0.1);
+export const Chip: React.FC<{ n: string; label: string; still?: boolean }> = ({ n, label, still }) => {
+  const sp = useIn(0.1);
+  const p = still ? 1 : sp;
   return (
     <div style={{ position: "absolute", top: 54, right: 64, display: "flex", gap: 14, alignItems: "center", direction: "rtl", opacity: p, transform: `translateX(${(1 - p) * 40}px)` }}>
       <div style={{ background: C.ink, color: C.paper, fontFamily: F.kufi, fontSize: 30, fontWeight: 700, padding: "4px 16px", borderRadius: 10 }}>{n}</div>
