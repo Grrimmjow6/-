@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>استوديو الأنميشن</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">🎬 <span>استوديو الأنميشن</span></div>
+    <div class="meta" id="meta"></div>
+  </header>
+
+  <main>
+    <!-- 1. Create -->
+    <section class="card" id="create">
+      <h2>١. فكرتك</h2>
+      <textarea id="idea" rows="4" placeholder="اكتب فكرتك… مثلاً: ولد صغير يلاقي فانوس سحري بسوق قديم ويطلع منه جني لطيف"></textarea>
+
+      <label class="drop" id="drop">
+        <input type="file" id="image" accept="image/jpeg,image/png,image/webp" hidden />
+        <img id="preview" alt="" hidden />
+        <span id="dropText">📷 أضف صورة (اختياري) — راح تتحرك وتصير أول لقطة</span>
+        <button type="button" id="clearImage" class="ghost small" hidden>إزالة</button>
+      </label>
+
+      <h3>الستايل</h3>
+      <div class="styles" id="styles"></div>
+
+      <div class="row">
+        <div>
+          <h3>الشكل</h3>
+          <div class="chips" id="aspects"></div>
+        </div>
+        <div>
+          <h3>الجودة</h3>
+          <div class="chips" id="resolutions"></div>
+        </div>
+      </div>
+
+      <h3>الطول: <b id="lenOut">10</b> ثانية</h3>
+      <input type="range" id="len" min="2" max="60" value="10" />
+
+      <details>
+        <summary>إعدادات متقدمة</summary>
+        <label class="toggle"><input type="checkbox" id="audio" checked /> صوت ومؤثرات وحوار</label>
+        <label class="toggle"><input type="checkbox" id="continuity" checked /> ربط المشاهد (كل مشهد يبدأ من آخر لقطة بالسابق)</label>
+        <label class="toggle"><input type="checkbox" id="stylize" checked /> حوّل صورتي للستايل قبل التحريك</label>
+        <label>عدد المشاهد <input type="number" id="scenes" min="1" max="12" placeholder="تلقائي" /></label>
+      </details>
+
+      <button id="planBtn" class="primary">✍️ اكتب السيناريو</button>
+    </section>
+
+    <!-- 2. Plan -->
+    <section class="card" id="planCard" hidden>
+      <h2>٢. السيناريو <small id="planTitle"></small></h2>
+      <p id="logline" class="muted"></p>
+      <div id="sceneList"></div>
+      <div class="actions">
+        <div class="estimate" id="estimate"></div>
+        <button id="replanBtn" class="ghost">🔁 خطة ثانية</button>
+        <button id="goBtn" class="primary">🎬 أنتج الفيديو</button>
+      </div>
+    </section>
+
+    <!-- 3. Progress / result -->
+    <section class="card" id="resultCard" hidden>
+      <h2>٣. الإنتاج</h2>
+      <div id="progress"></div>
+      <video id="finalVideo" controls playsinline hidden></video>
+      <div class="actions" id="resultActions" hidden>
+        <a id="download" class="primary button" download>⬇️ تحميل</a>
+        <button id="newBtn" class="ghost">✨ فكرة جديدة</button>
+      </div>
+      <ul id="log" class="log"></ul>
+    </section>
+
+    <section class="card" id="galleryCard">
+      <h2>أعمالك</h2>
+      <div class="gallery" id="gallery"></div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

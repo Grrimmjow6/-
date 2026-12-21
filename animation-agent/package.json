@@ -1,0 +1,19 @@
+{
+  "name": "animation-agent",
+  "version": "0.1.0",
+  "description": "وكيل أنميشن: يحوّل الأفكار المكتوبة والصور إلى فيديو أنميشن بستايلات مختلفة (HappyWan عبر OpenRouter)",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "cli": "node src/cli.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "grammy": "^1.30.0",
+    "multer": "^1.4.5-lts.1"
+  }
+}
