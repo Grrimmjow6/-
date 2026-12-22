@@ -2,7 +2,7 @@ import { chatJson } from './openrouter.js';
 import { config, LIMITS, MAX_SCENES } from './config.js';
 import { getStyle } from './styles.js';
 
-const SYSTEM = `You are the director of an AI animation studio. The user gives an idea (often in Arabic, Iraqi or other dialect) and optionally a reference image. You turn it into a shot plan for a text-to-video model (${LIMITS.label}) that also generates sound.
+const SYSTEM = `You are the director of an AI animation studio. The user gives an idea (often in Arabic, any dialect) and optionally a reference image. You turn it into a shot plan for a text-to-video model (${LIMITS.label}) that also generates sound.
 
 Rules:
 - Write every scene "prompt" in ENGLISH, 40-110 words, as one vivid paragraph: subject and action, setting, camera movement and framing, lighting, mood. One clear action per scene.
@@ -13,7 +13,7 @@ Rules:
 - Never use real celebrities, real brand logos, or named copyrighted characters; describe original characters instead.
 - Scene durations are whole seconds between ${LIMITS.minScene} and ${LIMITS.maxScene}, never longer. Durations must add up to the requested total (±1s).
 - Write exactly the requested number of scenes. Each one continues from the last frame of the one before.
-- "caption_ar" is a short Arabic summary of the scene for the user's UI.
+- All Arabic text is in clear Modern Standard Arabic. "caption_ar" is a short Arabic summary of the scene for the user's UI.
 
 Return ONLY a JSON object:
 {"title_ar": string, "logline_ar": string, "characters": string, "scenes": [{"duration": int, "prompt": string, "caption_ar": string}]}`;
@@ -70,7 +70,7 @@ export async function planVideo({ idea, styleId, totalSeconds, sceneCount, image
       }
     }
   }
-  throw new Error(`موديلات كتابة السيناريو مزدحمة هسه، جرّب بعد دقيقة. (${lastError?.message.slice(0, 160)})`);
+  throw new Error(`نماذج كتابة السيناريو مزدحمة الآن، حاول بعد دقيقة. (${lastError?.message.slice(0, 160)})`);
 }
 
 export function normalizePlan(plan, style) {

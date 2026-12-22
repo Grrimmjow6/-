@@ -1,32 +1,32 @@
 # 🎬 استوديو الأنميشن — Animation Agent
 
-يحوّل **أفكارك المكتوبة** و**صورك** إلى **فيديو أنميشن** بـ 9 ستايلات، من موقع عربي أو من بوت تيليجرام.
-يشتغل بموديلات **مجانية** بالكامل، ومصمم للنشر على Vercel و Supabase (الخطط المجانية).
+يحوّل **أفكارك المكتوبة** و**صورك** إلى **فيديو أنميشن** بتسعة ستايلات، من موقع عربي أو من بوت تيليجرام.
+يعمل بنماذج **مجانية** بالكامل، وهو مصمم للنشر على Vercel و Supabase (الخطط المجانية).
 
-## شلون يشتغل؟
+## كيف يعمل؟
 
-| الخطوة | الأداة | الكلفة |
+| الخطوة | الأداة | التكلفة |
 | --- | --- | --- |
-| ① كتابة السيناريو وتقسيم المشاهد | موديلات `:free` على OpenRouter (تنتقل للتالي إذا واحد مزدحم) | مجاني |
-| ② تحويل صورتك للستايل | FLUX.2 klein على Hugging Face | مجاني |
+| ① كتابة السيناريو وتقسيم المشاهد | نماذج `:free` على OpenRouter (ينتقل إلى التالي إذا كان أحدها مزدحماً) | مجاني |
+| ② تحويل صورتك إلى الستايل | FLUX.2 klein على Hugging Face | مجاني |
 | ③ توليد المشاهد مع الصوت | LTX-2.5، وإذا فشل LTX-2.3، على Hugging Face | مجاني |
-| ④ ربط المشاهد بفيديو واحد | ffmpeg | مجاني |
+| ④ جمع المشاهد في فيديو واحد | ffmpeg | مجاني |
 | الحفظ | Supabase (قاعدة بيانات + ملفات خاصة بروابط مؤقتة) | مجاني |
 
-كل مشهد يبدأ من آخر لقطة بالمشهد اللي قبله، وتقدر تعدّل السيناريو قبل الإنتاج.
+يبدأ كل مشهد من آخر لقطة في المشهد السابق، ويمكنك تعديل السيناريو قبل الإنتاج.
 
-## حدود المجاني
+## حدود الخطة المجانية
 
-- Hugging Face تعطي الحساب المجاني **5 دقايق GPU كل 24 ساعة**. إذا خلصت، الإنتاج يتوقف والمشاهد الجاهزة تبقى محفوظة، وتضغط **كمّل** بعد ما ترجع الحصة.
-- كل مشهد 5 ثواني كحد أقصى، وأقصى طول للفيديو 30 ثانية (`MAX_TOTAL_SECONDS`).
-- الموديلات مشتركة ويا ناس ثانين، فأحياناً أكو طابور أو تتوقف مؤقتاً.
-- Supabase توقف المشاريع المجانية بعد أسبوع بدون استعمال (ترجّعها من لوحة التحكم)، ومساحة الملفات 1GB.
+- تمنح Hugging Face الحساب المجاني **5 دقائق GPU كل 24 ساعة**. إذا انتهت يتوقف الإنتاج وتبقى المشاهد الجاهزة محفوظة، ثم تضغط **متابعة** بعد تجدد الحصة.
+- مدة كل مشهد 5 ثوانٍ كحد أقصى، والفيديو 30 ثانية (`MAX_TOTAL_SECONDS`).
+- النماذج مشتركة مع مستخدمين آخرين، فقد يوجد طابور انتظار أو توقف مؤقت.
+- توقف Supabase المشاريع المجانية بعد أسبوع بلا استخدام (تعيد تشغيلها من لوحة التحكم)، ومساحة الملفات 1GB.
 
 ## التشغيل على جهازك
 
 ```bash
 npm install
-cp .env.example .env    # وحط OPENROUTER_API_KEY و HF_TOKEN
+cp .env.example .env    # ثم أضف OPENROUTER_API_KEY و HF_TOKEN
 npm start               # http://localhost:3000
 MOCK=1 npm start        # تجربة بدون أي مفاتيح
 npm test
@@ -35,12 +35,12 @@ npm test
 ## النشر
 
 1. **Supabase**: مشروع جديد ← SQL Editor ← الصق [`supabase/schema.sql`](supabase/schema.sql) ← Run.
-2. **Vercel**: Add New Project ← اختار الريبو ← **Root Directory = `animation-agent`** ← Framework = Other.
-3. حط المتغيرات: `OPENROUTER_API_KEY`، `HF_TOKEN`، `SUPABASE_URL`، `SUPABASE_SECRET_KEY`، `APP_PASSWORD`، وبعدها Deploy.
+2. **Vercel**: Add New Project ← اختر المستودع ← **Root Directory = `animation-agent`** ← Framework = Other.
+3. أضف المتغيرات `OPENROUTER_API_KEY` و `HF_TOKEN` و `SUPABASE_URL` و `SUPABASE_SECRET_KEY` و `APP_PASSWORD`، ثم Deploy.
 
-`SUPABASE_SECRET_KEY` من Supabase ← Settings ← API Keys ← Secret key. لا تحطه بأي مكان غير متغيرات Vercel.
+تجد `SUPABASE_SECRET_KEY` في Supabase ← Settings ← API Keys ← Secret key. لا تضعه في أي مكان غير متغيرات Vercel.
 
-**تيليجرام (اختياري):** خذ توكن من [@BotFather](https://t.me/BotFather)، ضيف `TELEGRAM_BOT_TOKEN` و `ALLOWED_TELEGRAM_USERS` على Vercel، وشغّل مرة وحدة من جهازك (ونفس التوكن بملف `.env`):
+**تيليجرام (اختياري):** خذ توكن من [@BotFather](https://t.me/BotFather)، وأضف `TELEGRAM_BOT_TOKEN` و `ALLOWED_TELEGRAM_USERS` في Vercel، ثم شغّل مرة واحدة من جهازك (مع التوكن نفسه في `.env`):
 `PUBLIC_URL=https://your-site.vercel.app npm run webhook`
 
 ## هيكل المشروع
@@ -49,10 +49,10 @@ npm test
 api/index.js     مدخل Vercel
 src/
   director.js    فكرة ← سيناريو
-  spaces.js      الموديلات المجانية على Hugging Face
+  spaces.js      النماذج المجانية على Hugging Face
   openrouter.js  المخرج، و HappyWan المدفوع (ENGINE=openrouter)
-  pipeline.js    الإنتاج بخطوات قصيرة تنحفظ وتستكمل
-  runner.js      التشغيل بالخلفية على Vercel ومحلياً
+  pipeline.js    الإنتاج بخطوات قصيرة تُحفظ ويمكن استكمالها
+  runner.js      التشغيل في الخلفية على Vercel ومحلياً
   store.js       Supabase أو ملفات محلية
   ffmpeg.js  server.js  telegram.js  styles.js  config.js  cli.js
 public/          الواجهة

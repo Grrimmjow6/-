@@ -92,7 +92,7 @@ function setupImage() {
     try {
       state.image = await shrink(file);
     } catch {
-      return toast('ما كدرنا نفتح هذه الصورة');
+      return toast('تعذّر فتح هذه الصورة');
     }
     $('preview').src = URL.createObjectURL(state.image);
     $('preview').hidden = false;
@@ -113,7 +113,7 @@ function setupImage() {
     input.value = '';
     $('preview').hidden = true;
     $('clearImage').hidden = true;
-    $('dropText').textContent = '📷 أضف صورة (اختياري) — راح تتحرك وتصير أول لقطة';
+    $('dropText').textContent = '📷 أضف صورة (اختياري) — ستتحرك وتصبح أول لقطة';
   };
 }
 

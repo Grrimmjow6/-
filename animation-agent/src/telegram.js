@@ -42,7 +42,7 @@ export async function notifyTelegram(job) {
     await bot.api.sendVideo(chatId, video, { caption: `🎬 ${job.plan.title_ar}`, supports_streaming: true });
     await bot.api.deleteMessage(chatId, messageId).catch(() => {});
   } else if (job.status === 'failed') {
-    const kb = new InlineKeyboard().text('▶️ كمّل', `go:${job.id}`);
+    const kb = new InlineKeyboard().text('▶️ متابعة', `go:${job.id}`);
     await bot.api.editMessageText(chatId, messageId, `⏸ توقف الإنتاج: ${job.error}`, { reply_markup: kb });
   } else {
     await bot.api.editMessageText(chatId, messageId, progressText(job), { parse_mode: 'HTML' });
@@ -59,7 +59,7 @@ if (bot) {
   });
 
   bot.command('start', (ctx) => ctx.reply(
-    'هلا بيك في استوديو الأنميشن 🎬\n\n• اكتب فكرتك (مثلاً: قطة صغيرة تتعلم تطير بين الغيوم)\n• أو ارسل صورة مع وصف، وأحولها لك فيديو أنميشن.',
+    'أهلاً بك في استوديو الأنميشن 🎬\n\n• اكتب فكرتك (مثلاً: قطة صغيرة تتعلم تطير بين الغيوم)\n• أو أرسل صورة مع وصف، وسأحوّلها إلى فيديو أنميشن.',
   ));
 
   const styles = () => {
@@ -74,12 +74,12 @@ if (bot) {
   bot.on('message:text', async (ctx) => {
     if (ctx.message.text.startsWith('/')) return;
     await store.saveSession(ctx.chat.id, { idea: ctx.message.text });
-    await ctx.reply('اختار الستايل:', styles());
+    await ctx.reply('اختر الستايل:', styles());
   });
 
   bot.on('message:photo', async (ctx) => {
     await store.saveSession(ctx.chat.id, { idea: ctx.message.caption || '', photoId: ctx.message.photo.at(-1).file_id });
-    await ctx.reply('وصلت الصورة 👌 اختار الستايل:', styles());
+    await ctx.reply('وصلت الصورة 👌 اختر الستايل:', styles());
   });
 
   bot.callbackQuery(/^style:(\w+)$/, async (ctx) => {
@@ -87,7 +87,7 @@ if (bot) {
     const s = await store.getSession(ctx.chat.id);
     await store.saveSession(ctx.chat.id, { ...s, styleId: ctx.match[1] });
     const kb = new InlineKeyboard().text('📱 طولي', 'aspect:9:16').text('🖥 عرضي', 'aspect:16:9').text('⬛ مربع', 'aspect:1:1');
-    await ctx.editMessageText('اختار شكل الفيديو:', { reply_markup: kb });
+    await ctx.editMessageText('اختر شكل الفيديو:', { reply_markup: kb });
   });
 
   bot.callbackQuery(/^aspect:(\d+:\d+)$/, async (ctx) => {
@@ -96,24 +96,24 @@ if (bot) {
     await store.saveSession(ctx.chat.id, { ...s, aspect: ctx.match[1] });
     const kb = new InlineKeyboard();
     [5, 10, 15, 30].filter((n) => n <= config.maxTotalSeconds).forEach((n) => kb.text(`${n} ث`, `len:${n}`));
-    await ctx.editMessageText('كم طول الفيديو؟', { reply_markup: kb });
+    await ctx.editMessageText('كم مدة الفيديو؟', { reply_markup: kb });
   });
 
   bot.callbackQuery(/^len:(\d+)$/, async (ctx) => {
     await ctx.answerCallbackQuery();
     const s = await store.getSession(ctx.chat.id);
-    if (!s.idea && !s.photoId) return ctx.editMessageText('ارسل فكرتك أو صورتك من جديد.');
+    if (!s.idea && !s.photoId) return ctx.editMessageText('أرسل فكرتك أو صورتك من جديد.');
     await ctx.editMessageText('✍️ المخرج يكتب السيناريو…');
     try {
       const job = await createPlan(
         { idea: s.idea, styleId: s.styleId, aspect: s.aspect, totalSeconds: ctx.match[1] },
         { image: s.photoId && (await downloadPhoto(ctx, s.photoId)), source: 'telegram', owner: String(ctx.chat.id) },
       );
-      const kb = new InlineKeyboard().text('🎬 أنتج الفيديو', `go:${job.id}`).row().text('🔁 خطة ثانية', `len:${ctx.match[1]}`);
+      const kb = new InlineKeyboard().text('🎬 أنتج الفيديو', `go:${job.id}`).row().text('🔁 خطة أخرى', `len:${ctx.match[1]}`);
       await ctx.editMessageText(planText(job), { parse_mode: 'HTML', reply_markup: kb });
     } catch (err) {
-      const kb = new InlineKeyboard().text('🔁 جرّب مرة ثانية', `len:${ctx.match[1]}`);
-      await ctx.editMessageText(`صار خطأ: ${err.message}`, { reply_markup: kb });
+      const kb = new InlineKeyboard().text('🔁 حاول مرة أخرى', `len:${ctx.match[1]}`);
+      await ctx.editMessageText(`حدث خطأ: ${err.message}`, { reply_markup: kb });
     }
   });
 
@@ -123,12 +123,12 @@ if (bot) {
     if (!['planned', 'failed'].includes(job.status)) return ctx.answerCallbackQuery('هذا الطلب بدأ أو انتهى');
     await ctx.answerCallbackQuery('بدأ الإنتاج 🎬');
     await ctx.editMessageReplyMarkup();
-    const msg = await ctx.reply('⏳ بدأ الإنتاج… أرسلك الفيديو أول ما يجهز.');
+    const msg = await ctx.reply('⏳ بدأ الإنتاج… سأرسل لك الفيديو فور جاهزيته.');
     try {
       await startProduction(job.id, { extra: { telegram: { chatId: ctx.chat.id, messageId: msg.message_id } } });
       kick(job.id);
     } catch (err) {
-      await ctx.reply(`صار خطأ: ${err.message}`);
+      await ctx.reply(`حدث خطأ: ${err.message}`);
     }
   });
 
@@ -138,7 +138,7 @@ if (bot) {
 async function downloadPhoto(ctx, fileId) {
   const file = await ctx.api.getFile(fileId);
   const res = await fetch(`https://api.telegram.org/file/bot${config.telegramToken}/${file.file_path}`);
-  if (!res.ok) throw new Error('ما كدرت أحمّل الصورة');
+  if (!res.ok) throw new Error('تعذّر تحميل الصورة');
   return { buffer: Buffer.from(await res.arrayBuffer()), mimetype: 'image/jpeg' };
 }
 

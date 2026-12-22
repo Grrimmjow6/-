@@ -33,12 +33,12 @@ export function parseEvents(text) {
     if (event === 'error') {
       let info = null;
       try { info = JSON.parse(raw); } catch { /* not JSON */ }
-      const msg = String(info?.error || info?.title || 'الموديل رجّع خطأ بدون تفاصيل').replace(/<[^>]+>/g, '');
+      const msg = String(info?.error || info?.title || 'أعاد النموذج خطأً بدون تفاصيل').replace(/<[^>]+>/g, '');
       if (/quota|runs limit/i.test(`${msg} ${info?.title || ''}`)) throw new QuotaError(msg);
       throw new Error(msg);
     }
   }
-  throw new Error('انقطع الاتصال بالموديل قبل ما يخلص');
+  throw new Error('انقطع الاتصال بالنموذج قبل اكتمال العمل');
 }
 
 async function upload(space, buffer, mimetype, signal) {
@@ -46,7 +46,7 @@ async function upload(space, buffer, mimetype, signal) {
   const ext = mimetype.split('/')[1].replace('jpeg', 'jpg');
   fd.append('files', new Blob([buffer], { type: mimetype }), `image.${ext}`);
   const res = await fetch(`${space.origin}/gradio_api/upload`, { method: 'POST', body: fd, headers: auth(), signal });
-  if (!res.ok) throw new Error(`${space.name}: رفع الصورة فشل (${res.status})`);
+  if (!res.ok) throw new Error(`${space.name}: فشل رفع الصورة (${res.status})`);
   const [path] = await res.json();
   return { path, orig_name: `image.${ext}`, mime_type: mimetype, meta: { _type: 'gradio.FileData' } };
 }
@@ -67,9 +67,9 @@ async function call(space, data, signal) {
 async function fetchOutput(space, output, signal) {
   const file = output?.video || output?.image || output;
   const url = file?.url || (file?.path && `${space.origin}/gradio_api/file=${file.path}`);
-  if (!url || new URL(url).origin !== space.origin) throw new Error(`${space.name}: ما رجّع ملف`);
+  if (!url || new URL(url).origin !== space.origin) throw new Error(`${space.name}: لم يُرجع ملفاً`);
   const res = await fetch(url, { headers: auth(), signal });
-  if (!res.ok) throw new Error(`${space.name}: تحميل الملف فشل (${res.status})`);
+  if (!res.ok) throw new Error(`${space.name}: فشل تحميل الملف (${res.status})`);
   return { buffer: Buffer.from(await res.arrayBuffer()), contentType: (res.headers.get('content-type') || '').split(';')[0] };
 }
 
@@ -83,7 +83,7 @@ export async function generateClip({ prompt, seconds, width, height, image, time
       const out = await call(space, space.args({ prompt, seconds, width, height }, file), signal);
       return { buffer: (await fetchOutput(space, out[0], signal)).buffer, model: space.name };
     } catch (err) {
-      if (signal.aborted) throw new Error('الموديل المجاني مزدحم وطوّل هواية. جرّب تكمّل بعد شوية.');
+      if (signal.aborted) throw new Error('النموذج المجاني مزدحم واستغرق وقتاً طويلاً. حاول المتابعة بعد قليل.');
       console.error(`${space.name}: ${err.message}`);
       errors.push(err);
     }
@@ -91,8 +91,8 @@ export async function generateClip({ prompt, seconds, width, height, image, time
   if (errors.some((e) => e instanceof QuotaError)) {
     throw new QuotaError(
       config.hfToken
-        ? 'خلصت حصة اليوم المجانية من Hugging Face. ترجع بعد 24 ساعة من أول استعمال، والمشاهد الجاهزة محفوظة.'
-        : 'الموديلات المجانية تحتاج HF_TOKEN (مجاني من huggingface.co/settings/tokens).',
+        ? 'انتهت حصة اليوم المجانية من Hugging Face. تتجدد بعد 24 ساعة من أول استخدام، والمشاهد الجاهزة محفوظة.'
+        : 'النماذج المجانية تحتاج HF_TOKEN (مجاني من huggingface.co/settings/tokens).',
     );
   }
   throw new Error(errors.map((e, i) => `${VIDEO_SPACES[i].name}: ${e.message}`).join(' | '));

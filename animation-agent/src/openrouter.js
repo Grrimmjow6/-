@@ -16,7 +16,7 @@ async function request(url, init = {}) {
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     if (res.status === 402) {
-      throw new Error('رصيد OpenRouter ما يكفي. اشحن رصيد من openrouter.ai/settings/credits أو قلل الطول/الجودة.');
+      throw new Error('رصيد OpenRouter غير كافٍ. اشحنه من openrouter.ai/settings/credits أو قلل الطول/الجودة.');
     }
     if (res.status === 401) throw new Error('مفتاح OpenRouter غير صحيح أو ملغى.');
     throw new Error(`OpenRouter ${res.status}: ${body.slice(0, 500)}`);

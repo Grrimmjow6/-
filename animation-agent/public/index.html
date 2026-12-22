@@ -18,12 +18,12 @@
     <!-- 1. Create -->
     <section class="card" id="create">
       <h2>١. فكرتك</h2>
-      <textarea id="idea" rows="4" placeholder="اكتب فكرتك… مثلاً: ولد صغير يلاقي فانوس سحري بسوق قديم ويطلع منه جني لطيف"></textarea>
+      <textarea id="idea" rows="4" placeholder="اكتب فكرتك… مثلاً: ولد صغير يعثر على فانوس سحري في سوق قديم ويخرج منه جني لطيف"></textarea>
 
       <label class="drop" id="drop">
         <input type="file" id="image" accept="image/jpeg,image/png,image/webp" hidden />
         <img id="preview" alt="" hidden />
-        <span id="dropText">📷 أضف صورة (اختياري) — راح تتحرك وتصير أول لقطة</span>
+        <span id="dropText">📷 أضف صورة (اختياري) — ستتحرك وتصبح أول لقطة</span>
         <button type="button" id="clearImage" class="ghost small" hidden>إزالة</button>
       </label>
 
@@ -47,7 +47,7 @@
       <details>
         <summary>إعدادات متقدمة</summary>
         <label class="toggle"><input type="checkbox" id="audio" checked /> صوت ومؤثرات وحوار</label>
-        <label class="toggle"><input type="checkbox" id="continuity" checked /> ربط المشاهد (كل مشهد يبدأ من آخر لقطة بالسابق)</label>
+        <label class="toggle"><input type="checkbox" id="continuity" checked /> ربط المشاهد (كل مشهد يبدأ من آخر لقطة في السابق)</label>
         <label class="toggle"><input type="checkbox" id="stylize" checked /> حوّل صورتي للستايل قبل التحريك</label>
         <label>عدد المشاهد <input type="number" id="scenes" min="1" max="12" placeholder="تلقائي" /></label>
       </details>
@@ -62,7 +62,7 @@
       <div id="sceneList"></div>
       <div class="actions">
         <div class="estimate" id="estimate"></div>
-        <button id="replanBtn" class="ghost">🔁 خطة ثانية</button>
+        <button id="replanBtn" class="ghost">🔁 خطة أخرى</button>
         <button id="goBtn" class="primary">🎬 أنتج الفيديو</button>
       </div>
     </section>
@@ -74,7 +74,7 @@
       <video id="finalVideo" controls playsinline hidden></video>
       <p id="stopNote" class="note" hidden></p>
       <div class="actions" id="resultActions" hidden>
-        <button id="resumeBtn" class="primary" hidden>▶️ كمّل من وين وقف</button>
+        <button id="resumeBtn" class="primary" hidden>▶️ متابعة من حيث توقف</button>
         <a id="download" class="primary button" download>⬇️ تحميل</a>
         <button id="newBtn" class="ghost">✨ فكرة جديدة</button>
       </div>

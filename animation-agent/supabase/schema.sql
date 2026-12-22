@@ -1,4 +1,4 @@
--- يشتغل مرة وحدة من Supabase → SQL Editor (آمن لو أعدت تشغيله)
+-- شغّله مرة واحدة من Supabase ← SQL Editor (إعادة تشغيله آمنة)
 create table if not exists public.jobs (
   id text primary key,
   source text not null default 'web',

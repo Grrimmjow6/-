@@ -69,7 +69,7 @@ export async function createPlan(rawInput, { image, source = 'web', owner = '' }
 
 /** Step 2: approve the plan (with the user's edits), or resume a job that stopped. */
 export async function startProduction(id, { scenes, extra } = {}) {
-  if (!(await store.claim(id, 30_000))) throw new Error('هذا الطلب شغّال حالياً');
+  if (!(await store.claim(id, 30_000))) throw new Error('هذا الطلب قيد التنفيذ حالياً');
   try {
     const job = await store.getJob(id);
     if (!job) throw new Error('الطلب غير موجود');
@@ -174,7 +174,7 @@ async function stylize(job, size) {
     await store.putFile(job.id, name, out.buffer, mime);
     job.styledImage = name;
   } catch (err) {
-    log(job, `ما كدرنا نحوّل الصورة، راح نستعمل الأصلية (${err.message})`);
+    log(job, `تعذّر تحويل الصورة، سنستخدم الأصلية (${err.message})`);
   }
 }
 
