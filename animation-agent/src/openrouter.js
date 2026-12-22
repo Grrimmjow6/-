@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import { config } from './config.js';
 
 const api = (p) => `${config.apiOrigin}/api/v1${p}`;
@@ -13,7 +12,7 @@ function headers() {
 }
 
 async function request(url, init = {}) {
-  const res = await fetch(url, { ...init, headers: { ...headers(), ...(init.headers || {}) }, redirect: 'error' });
+  const res = await fetch(url, { signal: AbortSignal.timeout(90_000), ...init, headers: { ...headers(), ...(init.headers || {}) }, redirect: 'error' });
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     if (res.status === 402) {
@@ -32,15 +31,15 @@ function assertVideoUrl(url) {
   }
 }
 
-/** Chat completion. With json=true the reply is parsed as a JSON object. */
-export async function chat({ model, messages, json = false, temperature = 0.7, maxTokens = 3000 }) {
-  const body = { model, messages, temperature, max_tokens: maxTokens };
-  if (json) body.response_format = { type: 'json_object' };
+/** Chat completion that must answer with a JSON object. */
+export async function chatJson({ model, messages, temperature = 0.7, maxTokens = 8000 }) {
+  const body = { model, messages, temperature, max_tokens: maxTokens, reasoning: { effort: 'low' } };
+  // Second lock on free mode: OpenRouter itself refuses any endpoint that costs money.
+  if (config.engine === 'free') body.provider = { max_price: { prompt: 0, completion: 0 } };
   const res = await request(api('/chat/completions'), { method: 'POST', body: JSON.stringify(body) });
   const data = await res.json();
-  const text = data.choices?.[0]?.message?.content ?? '';
-  if (!json) return text;
-  return parseJson(text);
+  if (data.error) throw new Error(data.error.message || 'OpenRouter error');
+  return parseJson(data.choices?.[0]?.message?.content ?? '');
 }
 
 function parseJson(text) {
@@ -83,24 +82,7 @@ export async function getVideoStatus(pollingUrl) {
   return res.json();
 }
 
-/** Poll until the job ends. Calls onTick(status) after each poll. */
-export async function waitForVideo(pollingUrl, { intervalMs = 10000, timeoutMs = 30 * 60 * 1000, onTick } = {}) {
-  const start = Date.now();
-  for (;;) {
-    const s = await getVideoStatus(pollingUrl);
-    onTick?.(s);
-    if (s.status === 'completed') return s;
-    if (['failed', 'cancelled', 'expired'].includes(s.status)) {
-      throw new Error(`Video ${s.status}: ${typeof s.error === 'string' ? s.error : JSON.stringify(s.error || {})}`);
-    }
-    if (Date.now() - start > timeoutMs) throw new Error('Video generation timed out');
-    await new Promise((r) => setTimeout(r, intervalMs));
-  }
-}
-
-export async function downloadVideo(url, outPath) {
+export async function downloadVideo(url) {
   assertVideoUrl(url);
-  const res = await request(url);
-  await fs.writeFile(outPath, Buffer.from(await res.arrayBuffer()));
-  return outPath;
+  return Buffer.from(await (await request(url)).arrayBuffer());
 }

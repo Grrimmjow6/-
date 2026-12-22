@@ -53,7 +53,8 @@ async function init() {
   state.styleId = cfg.styles[0].id;
   state.aspect = cfg.defaults.aspect;
   state.resolution = cfg.defaults.resolution;
-  $('meta').textContent = `${cfg.videoModel}${cfg.mock ? ' · وضع تجريبي (مجاني)' : ''}`;
+  $('meta').textContent = `${cfg.engine}${cfg.mock ? ' · وضع تجريبي' : cfg.free ? ' · مجاني' : ''}`;
+  $('resolutionBox').hidden = cfg.resolutions.length < 2;
   $('len').max = cfg.maxTotalSeconds;
 
   const st = $('styles');
@@ -78,19 +79,22 @@ async function init() {
 
 function updateCostHint() {
   const len = Number($('len').value);
-  const price = state.cfg.pricePerSecond[state.resolution] ?? 0.1;
+  const price = state.cfg.pricePerSecond[state.resolution] ?? 0;
   $('lenOut').textContent = `${len}`;
-  $('planBtn').textContent = `✍️ اكتب السيناريو  ·  الفيديو تقريباً $${(len * price).toFixed(2)}`;
+  $('planBtn').textContent = price ? `✍️ اكتب السيناريو  ·  الفيديو تقريباً $${(len * price).toFixed(2)}` : '✍️ اكتب السيناريو';
 }
 
 function setupImage() {
   const input = $('image');
   const drop = $('drop');
-  const set = (file) => {
+  const set = async (file) => {
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) return toast('الصورة أكبر من 10MB');
-    state.image = file;
-    $('preview').src = URL.createObjectURL(file);
+    try {
+      state.image = await shrink(file);
+    } catch {
+      return toast('ما كدرنا نفتح هذه الصورة');
+    }
+    $('preview').src = URL.createObjectURL(state.image);
     $('preview').hidden = false;
     $('clearImage').hidden = false;
     $('dropText').textContent = file.name;
@@ -113,6 +117,20 @@ function setupImage() {
   };
 }
 
+/** Shrink a photo in the browser: uploads are limited to 4.5MB and the models use ~1MP anyway. */
+async function shrink(file) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 1536 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  return new Promise((ok, bad) => canvas.toBlob((b) => (b ? ok(b) : bad(new Error('toBlob'))), 'image/jpeg', 0.9));
+}
+
 async function makePlan() {
   const idea = $('idea').value.trim();
   if (!idea && !state.image) return toast('اكتب فكرة أو أضف صورة');
@@ -126,14 +144,13 @@ async function makePlan() {
   fd.append('continuity', $('continuity').checked);
   fd.append('stylizeImage', $('stylize').checked);
   if ($('scenes').value) fd.append('sceneCount', $('scenes').value);
-  if (state.image) fd.append('image', state.image);
+  if (state.image) fd.append('image', state.image, 'photo.jpg');
 
   const btn = $('planBtn');
   btn.disabled = true;
   btn.textContent = '✍️ المخرج يكتب…';
   try {
     const job = await api('/api/plan', { method: 'POST', body: fd });
-    if (job.status === 'failed') throw new Error(job.error);
     showPlan(job);
   } catch (err) {
     toast(err.message);
@@ -154,7 +171,7 @@ function showPlan(job) {
       (s, i) => `
     <div class="scene" data-i="${i}">
       <div class="scene-head"><b>مشهد ${i + 1}</b><span class="muted">${esc(s.caption_ar)}</span>
-        <span style="margin-inline-start:auto" class="muted">ثواني</span><input type="number" class="dur" min="2" max="45" value="${s.duration}" /></div>
+        <span style="margin-inline-start:auto" class="muted">ثواني</span><input type="number" class="dur" min="${state.cfg.minScene}" max="${state.cfg.maxScene}" value="${s.duration}" /></div>
       <textarea class="prompt" rows="4">${esc(s.prompt)}</textarea>
     </div>`,
     )
@@ -174,8 +191,8 @@ function editedScenes() {
 
 function renderEstimate() {
   const secs = editedScenes().reduce((n, s) => n + (s.duration || 0), 0);
-  const price = state.cfg.pricePerSecond[state.job.input.resolution] ?? 0.1;
-  $('estimate').innerHTML = `⏱ <b>${secs}</b> ثانية · 💵 تقريباً <b>$${(secs * price).toFixed(2)}</b>`;
+  const price = state.cfg.pricePerSecond[state.job.input.resolution] ?? 0;
+  $('estimate').innerHTML = `⏱ <b>${secs}</b> ثانية · ${price ? `💵 تقريباً <b>$${(secs * price).toFixed(2)}</b>` : '💚 <b>مجاني</b>'}`;
 }
 
 async function produce() {
@@ -203,9 +220,13 @@ function follow(job) {
   $('resultCard').scrollIntoView({ behavior: 'smooth' });
   clearInterval(state.timer);
   if (job.status === 'generating') {
+    // Restarts a job whose worker died; does nothing while one is running.
+    api(`/api/jobs/${job.id}/continue`, { method: 'POST' }).catch(() => {});
+    let polls = 0;
     state.timer = setInterval(async () => {
       try {
         const j = await api(`/api/jobs/${job.id}`);
+        if (++polls % 20 === 0) api(`/api/jobs/${job.id}/continue`, { method: 'POST' }).catch(() => {});
         renderProgress(j);
         if (j.status !== 'generating') {
           clearInterval(state.timer);
@@ -232,11 +253,16 @@ function renderProgress(job) {
   $('log').innerHTML = job.log.slice().reverse().map((l) => `<li>${new Date(l.t).toLocaleTimeString('ar')} — ${esc(l.msg)}</li>`).join('');
   const done = job.status === 'done';
   $('finalVideo').hidden = !done;
-  $('resultActions').hidden = !(done || job.status === 'failed');
+  const failed = job.status === 'failed';
+  $('resultActions').hidden = !(done || failed);
+  $('resumeBtn').hidden = !failed;
+  $('stopNote').hidden = !failed;
+  $('stopNote').textContent = failed ? `⏸ ${job.error}` : '';
   $('download').hidden = !done;
   if (done && $('finalVideo').getAttribute('src') !== job.videoUrl) {
     $('finalVideo').src = job.videoUrl;
-    $('download').href = job.videoUrl;
+    // Supabase links are cross-origin, where only its own parameter forces a download.
+    $('download').href = job.videoUrl + (job.videoUrl.startsWith('http') ? '&download=animation.mp4' : '');
     $('download').download = `${job.plan.title_ar}.mp4`;
   }
 }
@@ -253,8 +279,9 @@ async function loadGallery() {
       )
       .join('');
     $('gallery').querySelectorAll('.thumb').forEach((el) => {
-      el.onclick = () => {
-        const j = jobs.find((x) => x.id === el.dataset.id);
+      el.onclick = async () => {
+        const j = await api(`/api/jobs/${el.dataset.id}`).catch((err) => toast(err.message));
+        if (!j) return;
         if (j.status === 'planned') showPlan(j);
         else if (j.plan) follow(j);
       };
@@ -267,6 +294,16 @@ async function loadGallery() {
 $('planBtn').onclick = makePlan;
 $('replanBtn').onclick = makePlan;
 $('goBtn').onclick = produce;
+$('resumeBtn').onclick = async () => {
+  $('resumeBtn').disabled = true;
+  try {
+    follow(await api(`/api/jobs/${state.job.id}/generate`, { method: 'POST' }));
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    $('resumeBtn').disabled = false;
+  }
+};
 $('newBtn').onclick = () => {
   $('resultCard').hidden = true;
   $('idea').value = '';

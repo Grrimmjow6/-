@@ -35,14 +35,14 @@
           <h3>الشكل</h3>
           <div class="chips" id="aspects"></div>
         </div>
-        <div>
+        <div id="resolutionBox">
           <h3>الجودة</h3>
           <div class="chips" id="resolutions"></div>
         </div>
       </div>
 
-      <h3>الطول: <b id="lenOut">10</b> ثانية</h3>
-      <input type="range" id="len" min="2" max="60" value="10" />
+      <h3>الطول: <b id="lenOut">5</b> ثانية</h3>
+      <input type="range" id="len" min="2" max="60" value="5" />
 
       <details>
         <summary>إعدادات متقدمة</summary>
@@ -72,7 +72,9 @@
       <h2>٣. الإنتاج</h2>
       <div id="progress"></div>
       <video id="finalVideo" controls playsinline hidden></video>
+      <p id="stopNote" class="note" hidden></p>
       <div class="actions" id="resultActions" hidden>
+        <button id="resumeBtn" class="primary" hidden>▶️ كمّل من وين وقف</button>
         <a id="download" class="primary button" download>⬇️ تحميل</a>
         <button id="newBtn" class="ghost">✨ فكرة جديدة</button>
       </div>

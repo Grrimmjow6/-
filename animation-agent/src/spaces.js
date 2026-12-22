@@ -1,0 +1,111 @@
+// Free generation on public Hugging Face Spaces (ZeroGPU), through Gradio's HTTP API.
+// Usage counts against the HF_TOKEN account's free daily GPU minutes.
+import { config } from './config.js';
+
+export class QuotaError extends Error {}
+
+const VIDEO_SPACES = [
+  {
+    name: 'LTX-2.5',
+    origin: 'https://lightricks-ltx-2-5.hf.space',
+    endpoint: 'run',
+    // prompt, image, height, width, seconds, seed, decoder, auto length, random seed, enhance prompt
+    args: (o, image) => [o.prompt, image, o.height, o.width, o.seconds, 42, 'conv', false, true, false],
+  },
+  {
+    name: 'LTX-2.3',
+    origin: 'https://lightricks-ltx-2-3.hf.space',
+    endpoint: 'generate_video',
+    // image, prompt, seconds, enhance prompt, seed, random seed, height, width
+    args: (o, image) => [image, o.prompt, o.seconds, false, 42, true, o.height, o.width],
+  },
+];
+const IMAGE_SPACE = { name: 'FLUX.2 klein', origin: 'https://black-forest-labs-flux-2-klein-4b.hf.space', endpoint: 'infer' };
+
+const auth = () => (config.hfToken ? { Authorization: `Bearer ${config.hfToken}` } : {});
+
+/** Parse the end of a Gradio /call stream: returns its data, or throws the Space's error. */
+export function parseEvents(text) {
+  for (const block of text.split(/\r?\n\r?\n/)) {
+    const event = block.match(/^event: *(.+)$/m)?.[1]?.trim();
+    const raw = block.match(/^data: *(.*)$/m)?.[1];
+    if (event === 'complete') return JSON.parse(raw);
+    if (event === 'error') {
+      let info = null;
+      try { info = JSON.parse(raw); } catch { /* not JSON */ }
+      const msg = String(info?.error || info?.title || 'الموديل رجّع خطأ بدون تفاصيل').replace(/<[^>]+>/g, '');
+      if (/quota|runs limit/i.test(`${msg} ${info?.title || ''}`)) throw new QuotaError(msg);
+      throw new Error(msg);
+    }
+  }
+  throw new Error('انقطع الاتصال بالموديل قبل ما يخلص');
+}
+
+async function upload(space, buffer, mimetype, signal) {
+  const fd = new FormData();
+  const ext = mimetype.split('/')[1].replace('jpeg', 'jpg');
+  fd.append('files', new Blob([buffer], { type: mimetype }), `image.${ext}`);
+  const res = await fetch(`${space.origin}/gradio_api/upload`, { method: 'POST', body: fd, headers: auth(), signal });
+  if (!res.ok) throw new Error(`${space.name}: رفع الصورة فشل (${res.status})`);
+  const [path] = await res.json();
+  return { path, orig_name: `image.${ext}`, mime_type: mimetype, meta: { _type: 'gradio.FileData' } };
+}
+
+async function call(space, data, signal) {
+  const base = `${space.origin}/gradio_api/call/${space.endpoint}`;
+  const res = await fetch(base, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify({ data }), signal,
+  });
+  if (!res.ok) throw new Error(`${space.name}: ${res.status} ${(await res.text()).slice(0, 200)}`);
+  const { event_id: id } = await res.json();
+  const stream = await fetch(`${base}/${id}`, { headers: auth(), signal });
+  if (!stream.ok) throw new Error(`${space.name}: ${stream.status}`);
+  return parseEvents(await stream.text());
+}
+
+/** Find the file in a Gradio output and download it, only ever from the Space itself. */
+async function fetchOutput(space, output, signal) {
+  const file = output?.video || output?.image || output;
+  const url = file?.url || (file?.path && `${space.origin}/gradio_api/file=${file.path}`);
+  if (!url || new URL(url).origin !== space.origin) throw new Error(`${space.name}: ما رجّع ملف`);
+  const res = await fetch(url, { headers: auth(), signal });
+  if (!res.ok) throw new Error(`${space.name}: تحميل الملف فشل (${res.status})`);
+  return { buffer: Buffer.from(await res.arrayBuffer()), contentType: (res.headers.get('content-type') || '').split(';')[0] };
+}
+
+/** One clip, text→video or image→video. Tries each Space in turn. */
+export async function generateClip({ prompt, seconds, width, height, image, timeoutMs }) {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const errors = [];
+  for (const space of VIDEO_SPACES) {
+    try {
+      const file = image ? await upload(space, image.buffer, image.mimetype, signal) : null;
+      const out = await call(space, space.args({ prompt, seconds, width, height }, file), signal);
+      return { buffer: (await fetchOutput(space, out[0], signal)).buffer, model: space.name };
+    } catch (err) {
+      if (signal.aborted) throw new Error('الموديل المجاني مزدحم وطوّل هواية. جرّب تكمّل بعد شوية.');
+      console.error(`${space.name}: ${err.message}`);
+      errors.push(err);
+    }
+  }
+  if (errors.some((e) => e instanceof QuotaError)) {
+    throw new QuotaError(
+      config.hfToken
+        ? 'خلصت حصة اليوم المجانية من Hugging Face. ترجع بعد 24 ساعة من أول استعمال، والمشاهد الجاهزة محفوظة.'
+        : 'الموديلات المجانية تحتاج HF_TOKEN (مجاني من huggingface.co/settings/tokens).',
+    );
+  }
+  throw new Error(errors.map((e, i) => `${VIDEO_SPACES[i].name}: ${e.message}`).join(' | '));
+}
+
+/** Redraw a photo in another style. */
+export async function restyleImage({ prompt, image, width, height, timeoutMs }) {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const file = await upload(IMAGE_SPACE, image.buffer, image.mimetype, signal);
+  const out = await call(
+    IMAGE_SPACE,
+    [prompt, [{ image: file, caption: null }], 'Distilled (4 steps)', 0, true, width, height, 4, 1, false],
+    signal,
+  );
+  return fetchOutput(IMAGE_SPACE, out[0], signal);
+}
