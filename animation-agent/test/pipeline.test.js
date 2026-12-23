@@ -14,12 +14,12 @@ const { config } = await import('../src/config.js');
 test('a job runs in resumable steps and finished scenes are not redone', async () => {
   const { id } = await createPlan({ idea: 'قطة', totalSeconds: 10 });
   await startProduction(id);
-  // One step per invocation, as on Vercel: draw the character, both opening frames, both clips, join.
-  for (let i = 0; i < 3; i++) await runJob(id, { budget: 0 });
-  let job = await store.getJob(id);
-  assert.ok(job.plan.cast[0].ref && job.plan.scenes.every((s) => s.frame && s.status === 'pending'));
-  job = await runJob(id, { budget: 0 });
-  assert.deepEqual(job.plan.scenes.map((s) => s.status), ['done', 'done']);
+  // One step per invocation, as on Vercel: character, then frame and clip of each scene, then join.
+  let job;
+  for (let i = 0; i < 3; i++) job = await runJob(id, { budget: 0 });
+  assert.ok(job.plan.cast[0].ref && job.plan.scenes[0].frame);
+  assert.deepEqual(job.plan.scenes.map((s) => s.status), ['done', 'pending']);
+  for (let i = 0; i < 2; i++) job = await runJob(id, { budget: 0 });
   assert.equal(job.status, 'generating');
   job = await runJob(id, { budget: 0 });
   assert.equal(job.status, 'done');
@@ -89,9 +89,14 @@ test('failed jobs keep finished scenes and can resume', async () => {
 });
 
 test('Gradio event streams', () => {
-  assert.deepEqual(parseEvents('event: heartbeat\ndata: null\n\nevent: complete\ndata: [1]\n\n'), [1]);
-  assert.throws(() => parseEvents('event: error\ndata: {"error":"You have exceeded your ZeroGPU runs limit."}\n\n'), QuotaError);
-  assert.throws(() => parseEvents('event: heartbeat\ndata: null\n\n'));
+  const done = (o) => `data: {"msg":"estimation"}\n\ndata: ${JSON.stringify({ msg: 'process_completed', ...o })}\n\n`;
+  assert.deepEqual(parseEvents(done({ success: true, output: { data: [1] } })), [1]);
+  assert.throws(() => parseEvents(done({ success: false, output: { error: null } })), (e) => !(e instanceof QuotaError));
+  assert.throws(
+    () => parseEvents(done({ success: false, output: { error: 'You have exceeded your GPU quota (170s requested vs. 90s left). Try again in 2:00:00' } })),
+    (e) => e instanceof QuotaError && Math.abs(e.retryAt - Date.now() - 7200_000) < 5000,
+  );
+  assert.throws(() => parseEvents('data: {"msg":"heartbeat"}\n\n'));
 });
 
 test('free mode never uses a paid model', () => assert.ok(config.directorModels.every((m) => m.endsWith(':free'))));

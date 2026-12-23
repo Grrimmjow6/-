@@ -2,7 +2,13 @@
 // Usage counts against the HF_TOKEN account's free daily GPU minutes.
 import { config } from './config.js';
 
-export class QuotaError extends Error {}
+export class QuotaError extends Error {
+  /** @param {number|null} retryAt when there should be enough quota again, if the service said so */
+  constructor(message, retryAt = null) {
+    super(message);
+    this.retryAt = retryAt;
+  }
+}
 
 const VIDEO_SPACES = [
   {
@@ -22,25 +28,33 @@ const VIDEO_SPACES = [
 ];
 const IMAGE_SPACE = { name: 'FLUX.2 klein', origin: 'https://black-forest-labs-flux-2-klein-4b.hf.space', endpoint: 'infer' };
 
-const QUOTA_MESSAGE = () => (config.hfToken
-  ? 'انتهت حصة اليوم المجانية. المشاهد الجاهزة محفوظة، وسيكمل الإنتاج تلقائياً عند تجدد الحصة.'
-  : 'النماذج المجانية تحتاج HF_TOKEN (مجاني من huggingface.co/settings/tokens).');
+/** The user-facing version of a quota error. */
+function quotaStop(soonest) {
+  const retryAt = Number.isFinite(soonest) && soonest ? soonest : null;
+  if (!config.hfToken) return new QuotaError('النماذج المجانية تحتاج HF_TOKEN (مجاني من huggingface.co/settings/tokens).');
+  const hours = retryAt && (retryAt - Date.now()) / 3600_000;
+  const when = !hours ? 'عند تجدد الحصة' : hours < 1 ? 'خلال ساعة تقريباً' : `بعد ${Math.ceil(hours)} ساعة تقريباً`;
+  return new QuotaError(`انتهت حصة اليوم المجانية. كل ما أُنجز محفوظ، وسيكمل الإنتاج تلقائياً ${when}.`, retryAt);
+}
 
 const auth = () => (config.hfToken ? { Authorization: `Bearer ${config.hfToken}` } : {});
 
-/** Parse the end of a Gradio /call stream: returns its data, or throws the Space's error. */
+/** Read a Gradio queue stream: returns the job's data, or throws the Space's own error. */
 export function parseEvents(text) {
-  for (const block of text.split(/\r?\n\r?\n/)) {
-    const event = block.match(/^event: *(.+)$/m)?.[1]?.trim();
-    const raw = block.match(/^data: *(.*)$/m)?.[1];
-    if (event === 'complete') return JSON.parse(raw);
-    if (event === 'error') {
-      let info = null;
-      try { info = JSON.parse(raw); } catch { /* not JSON */ }
-      const msg = String(info?.error || info?.title || 'أعاد النموذج خطأً بدون تفاصيل').replace(/<[^>]+>/g, '');
-      if (/quota|runs limit/i.test(`${msg} ${info?.title || ''}`)) throw new QuotaError(msg);
-      throw new Error(msg);
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue;
+    let m;
+    try { m = JSON.parse(line.slice(5)); } catch { continue; }
+    if (m.msg === 'unexpected_error') throw new Error(m.message || 'تعطل النموذج');
+    if (m.msg !== 'process_completed') continue;
+    if (m.success !== false) return m.output.data;
+    const msg = String(m.output?.error || 'أعاد النموذج خطأً بدون تفاصيل').replace(/<[^>]+>/g, '');
+    if (/quota|runs limit/i.test(`${msg} ${m.title || ''}`)) {
+      const t = msg.match(/try again in (?:(\d+) days?, )?(\d+):(\d+):(\d+)/i);
+      const [d, h, min, sec] = (t || []).slice(1).map((n) => Number(n || 0));
+      throw new QuotaError(msg, t ? Date.now() + (((d * 24 + h) * 60 + min) * 60 + sec) * 1000 : null);
     }
+    throw new Error(msg);
   }
   throw new Error('انقطع الاتصال بالنموذج قبل اكتمال العمل');
 }
@@ -55,15 +69,25 @@ async function upload(space, buffer, mimetype, signal) {
   return { path, orig_name: `image.${ext}`, mime_type: mimetype, meta: { _type: 'gradio.FileData' } };
 }
 
+// Gradio's queue protocol, not its simpler /call one: only this one says why a run was refused.
 async function call(space, data, signal) {
-  const base = `${space.origin}/gradio_api/call/${space.endpoint}`;
-  const res = await fetch(base, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', ...auth() }, body: JSON.stringify({ data }), signal,
-  });
-  if (!res.ok) throw new Error(`${space.name}: ${res.status} ${(await res.text()).slice(0, 200)}`);
-  const { event_id: id } = await res.json();
-  const stream = await fetch(`${base}/${id}`, { headers: auth(), signal });
-  if (!stream.ok) throw new Error(`${space.name}: ${stream.status}`);
+  const ok = async (res) => {
+    if (!res.ok) throw new Error(`${space.name}: ${res.status} ${(await res.text()).slice(0, 200)}`);
+    return res;
+  };
+  if (!space.fnIndex) {
+    const { dependencies } = await (await ok(await fetch(`${space.origin}/config`, { headers: auth(), signal }))).json();
+    space.fnIndex = dependencies.find((d) => d.api_name === space.endpoint)?.id;
+    if (space.fnIndex === undefined) throw new Error(`${space.name}: تغيّرت واجهة النموذج`);
+  }
+  const session = crypto.randomUUID();
+  await ok(await fetch(`${space.origin}/gradio_api/queue/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...auth() },
+    body: JSON.stringify({ data, fn_index: space.fnIndex, session_hash: session }),
+    signal,
+  }));
+  const stream = await ok(await fetch(`${space.origin}/gradio_api/queue/data?session_hash=${session}`, { headers: auth(), signal }));
   return parseEvents(await stream.text());
 }
 
@@ -96,9 +120,8 @@ export async function generateClip({ prompt, seconds, width, height, image, time
       errors.push(err);
     }
   }
-  if (errors.some((e) => e instanceof QuotaError)) {
-    throw new QuotaError(QUOTA_MESSAGE());
-  }
+  const quota = errors.filter((e) => e instanceof QuotaError);
+  if (quota.length) throw quotaStop(Math.min(...quota.map((e) => e.retryAt || Infinity).filter(Number.isFinite)));
   throw new Error(errors.slice(-VIDEO_SPACES.length).map((e, i) => `${VIDEO_SPACES[i].name}: ${e.message}`).join(' | '));
 }
 
@@ -130,7 +153,7 @@ export async function generatePicture({ prompt, references = [], width, height, 
       return fetchOutput(IMAGE_SPACE, out[0], signal);
     });
   } catch (err) {
-    if (err instanceof QuotaError) throw new QuotaError(QUOTA_MESSAGE());
+    if (err instanceof QuotaError) throw quotaStop(err.retryAt);
     throw err;
   }
 }

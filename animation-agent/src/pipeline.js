@@ -12,7 +12,6 @@ import { store } from './store.js';
 const STEP_TIMEOUT = 215_000;
 const RUN_BUDGET = 50_000; // start another step only this early in an invocation
 const LEASE = 310_000;
-const PARALLEL_CLIPS = 2; // independent scenes rendered side by side
 
 /** A job in one of these can be started (again). "waiting" = the free quota ran out. */
 export const STARTABLE = ['planned', 'failed', 'waiting'];
@@ -137,8 +136,9 @@ export async function redoScene(id, index, { prompt } = {}) {
 
 /** Resume the job that has waited longest for free quota. Returns its id, if any. */
 export async function resumeWaiting(minWaitMs = 25 * 60_000) {
-  const [job] = await store.listByStatus('waiting', 1);
-  if (!job || Date.now() - job.updatedAt < minWaitMs) return null;
+  const jobs = await store.listByStatus('waiting', 20);
+  const job = jobs.find((j) => Date.now() >= (j.retryAt || j.updatedAt + minWaitMs));
+  if (!job) return null;
   await startProduction(job.id);
   return job.id;
 }
@@ -164,6 +164,8 @@ export async function runJob(id, { onUpdate = async () => {}, budget = RUN_BUDGE
       } catch (err) {
         job.status = err instanceof QuotaError && config.hfToken ? 'waiting' : 'failed';
         job.error = err.message;
+        job.retryAt = err.retryAt || null;
+        job.clipsPaused = null;
         job.plan.scenes.forEach((s) => s.status === 'generating' && (s.status = 'pending'));
         log(job, `توقف: ${err.message}`);
       }
@@ -193,8 +195,10 @@ async function paint(job, name, { prompt, references = [], ...size }) {
 }
 
 /**
- * Do the next missing piece of work, in this order: restyle the photo, draw each character
- * once, paint every scene's opening frame from those drawings, animate, join.
+ * Do the next missing piece of work: restyle the photo, draw each character once, then for every
+ * scene paint its opening frame from those drawings and animate it, and at the end join.
+ * One thing at a time: a clip reserves over half of the free daily quota while it runs
+ * (it is charged much less), so a second one next to it would be refused.
  */
 async function step(job, save) {
   const { input, plan } = job;
@@ -209,19 +213,28 @@ async function step(job, save) {
   }
 
   const painted = config.engine === 'free' && input.mode !== 'flow' && plan.scenes.length > 1;
-  if (painted || (plan.cast || []).some((c) => c.ref)) {
-    const next = await paintNext(job, painted, save);
-    if (next) return;
+  const withPictures = painted || (plan.cast || []).some((c) => c.ref);
+  if (withPictures && (await drawCast(job, save))) return;
+  const needsFrame = (s, i) => s.status !== 'done' && !s.frame && !startsFromPhoto(job, i) && (painted || (withPictures && i === 0));
+
+  if (job.clipsPaused) {
+    // Too little quota left for a clip can still be enough for pictures: use it up.
+    const i = plan.scenes.findIndex(needsFrame);
+    if (i < 0) throw new QuotaError(job.clipsPaused.message, job.clipsPaused.retryAt);
+    return paintFrame(job, i, save);
   }
 
-  const pending = plan.scenes.flatMap((s, i) => (s.status === 'done' ? [] : [i]));
-  if (pending.length) {
-    // Scenes with their own opening frame do not depend on each other.
-    const batch = painted ? pending.slice(0, PARALLEL_CLIPS) : pending.slice(0, 1);
-    const results = await Promise.allSettled(batch.map((i) => renderScene(job, i, painted, save)));
-    const failed = results.find((r) => r.status === 'rejected');
-    if (failed) throw failed.reason;
-    return;
+  const i = plan.scenes.findIndex((s) => s.status !== 'done');
+  if (i >= 0) {
+    if (needsFrame(plan.scenes[i], i)) return paintFrame(job, i, save);
+    try {
+      return await renderScene(job, i, painted, save);
+    } catch (err) {
+      if (!(err instanceof QuotaError)) throw err;
+      plan.scenes[i].status = 'pending';
+      job.clipsPaused = { message: err.message, retryAt: err.retryAt };
+      return;
+    }
   }
 
   log(job, 'تركيب الفيديو النهائي…');
@@ -237,8 +250,8 @@ async function step(job, save) {
 
 const startsFromPhoto = (job, i) => i === 0 && !!job.input.imageFile;
 
-/** Draw the next missing character or opening frame. Returns false when nothing is missing. */
-async function paintNext(job, painted, save) {
+/** Draw the next missing character. Returns false when nobody is missing. */
+async function drawCast(job, save) {
   const { input, plan } = job;
   const style = getStyle(input.styleId).prompt;
   const used = new Set(plan.scenes.flatMap((s) => s.cast || []));
@@ -258,8 +271,13 @@ async function paintNext(job, painted, save) {
     return true;
   }
 
-  const i = plan.scenes.findIndex((s, n) => (painted || n === 0) && s.status !== 'done' && !s.frame && !startsFromPhoto(job, n));
-  if (i < 0) return false;
+  return false;
+}
+
+/** Paint the opening frame of scene i from the characters' pictures. */
+async function paintFrame(job, i, save) {
+  const { input, plan } = job;
+  const style = getStyle(input.styleId).prompt;
   const scene = plan.scenes[i];
   log(job, `رسم أول لقطة للمشهد ${i + 1}/${plan.scenes.length}`);
   await save();
@@ -282,7 +300,6 @@ async function paintNext(job, painted, save) {
     // The image model gives no reason when its content filter says no.
     throw new Error(`لم يقبل نموذج الرسم المشهد ${i + 1}: قد يكون مزدحماً، أو أن وصف المشهد لا يناسب فلتر المحتوى. اضغط «متابعة»، وإن تكرر الرفض فاضغط «إعادة» بجانب المشهد وعدّل وصفه.`);
   }
-  return true;
 }
 
 async function stylize(job) {
@@ -312,7 +329,7 @@ async function stylize(job) {
 async function renderScene(job, i, painted, save) {
   const { input, plan } = job;
   const scene = plan.scenes[i];
-  const size = frameSize(input.resolution, input.aspect);
+  let size = frameSize(input.resolution, input.aspect);
   scene.status = 'generating';
   log(job, `تحريك المشهد ${i + 1}/${plan.scenes.length}…`);
   await save();
@@ -326,7 +343,13 @@ async function renderScene(job, i, painted, save) {
   if (config.mock) {
     raw = await mockClip({ seconds: scene.duration, ...size });
   } else if (config.engine === 'free') {
-    const out = await generateClip({ prompt: scene.prompt, seconds: scene.duration, ...size, image, timeoutMs: STEP_TIMEOUT });
+    const make = () => generateClip({ prompt: scene.prompt, seconds: scene.duration, ...size, image, timeoutMs: STEP_TIMEOUT });
+    const out = await make().catch((err) => {
+      if (!(err instanceof QuotaError) || input.resolution !== 'high') throw err;
+      log(job, `الحصة المتبقية لا تكفي للجودة العالية، سيُنتج المشهد ${i + 1} بالجودة السريعة`);
+      size = frameSize('fast', input.aspect);
+      return make();
+    });
     raw = out.buffer;
     scene.model = out.model;
   } else {
