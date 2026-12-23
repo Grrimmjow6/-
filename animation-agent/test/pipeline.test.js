@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 process.env.MOCK = '1';
 process.env.ENGINE = 'free';
 process.env.APP_PASSWORD = 'secret';
-const { createPlan, startProduction, runJob } = await import('../src/pipeline.js');
+const { createPlan, startProduction, runJob, redoScene, resumeWaiting } = await import('../src/pipeline.js');
 const { parseEvents, QuotaError } = await import('../src/spaces.js');
+const { normalizePlan } = await import('../src/director.js');
+const { mockImage } = await import('../src/ffmpeg.js');
 const { store } = await import('../src/store.js');
 const { createServer } = await import('../src/server.js');
 const { config } = await import('../src/config.js');
@@ -12,13 +14,59 @@ const { config } = await import('../src/config.js');
 test('a job runs in resumable steps and finished scenes are not redone', async () => {
   const { id } = await createPlan({ idea: 'قطة', totalSeconds: 10 });
   await startProduction(id);
-  let job = await runJob(id, { budget: 0 }); // one step per invocation, as on Vercel
-  assert.deepEqual(job.plan.scenes.map((s) => s.status), ['done', 'pending']);
+  // One step per invocation, as on Vercel: draw the character, both opening frames, both clips, join.
+  for (let i = 0; i < 3; i++) await runJob(id, { budget: 0 });
+  let job = await store.getJob(id);
+  assert.ok(job.plan.cast[0].ref && job.plan.scenes.every((s) => s.frame && s.status === 'pending'));
   job = await runJob(id, { budget: 0 });
+  assert.deepEqual(job.plan.scenes.map((s) => s.status), ['done', 'done']);
   assert.equal(job.status, 'generating');
   job = await runJob(id, { budget: 0 });
   assert.equal(job.status, 'done');
   assert.ok((await store.getFile(id, 'final.mp4')).length > 10_000);
+
+  // Redoing one scene keeps the other and gives a new final video.
+  const [kept, old] = job.plan.scenes.map((s) => s.file);
+  await redoScene(id, 1, { prompt: 'new' });
+  job = await runJob(id, { budget: Infinity });
+  assert.equal(job.output, 'final-2.mp4');
+  assert.equal(job.plan.scenes[0].file, kept);
+  assert.notEqual(job.plan.scenes[1].file, old);
+  await store.deleteJob(id);
+  assert.equal(await store.getJob(id), null);
+});
+
+test('flow mode chains scenes on the last frame', async () => {
+  const { id } = await createPlan({ idea: 'x', totalSeconds: 10, mode: 'flow' });
+  await startProduction(id);
+  const job = await runJob(id, { budget: Infinity });
+  assert.equal(job.status, 'done');
+  assert.ok(job.plan.scenes.every((s) => !s.frame));
+  assert.ok((await store.getFile(id, 'last-1.jpg')).length > 1000);
+});
+
+test('a saved character is reused as the reference, and waiting jobs resume by themselves', async () => {
+  await store.putFile('characters', 'abcd1234.jpg', await mockImage({ width: 64, height: 64 }), 'image/jpeg');
+  await store.saveCharacter({ id: 'abcd1234', name: 'ليلى', look: 'red scarf', file: 'characters/abcd1234.jpg' });
+  const { id, plan } = await createPlan({ idea: 'x', totalSeconds: 5 }, { characterIds: ['abcd1234'] });
+  assert.equal(plan.cast[0].ref, 'characters/abcd1234.jpg');
+  for (const j of await store.listByStatus('waiting', 99)) await store.deleteJob(j.id);
+  await store.saveJob({ ...(await store.getJob(id)), status: 'waiting' });
+  assert.equal(await resumeWaiting(), null);
+  assert.equal(await resumeWaiting(-1), id);
+  assert.equal((await runJob(id, { budget: Infinity })).status, 'done');
+  await store.deleteCharacter('abcd1234');
+  assert.ok(!(await store.listCharacters()).some((c) => c.id === 'abcd1234'));
+});
+
+test('plans repeat the same look in every scene and add up to the asked length', () => {
+  const plan = normalizePlan(
+    { cast: [{ id: 'a', name: 'Layla', look: 'red scarf' }], scenes: [{ duration: 5, cast: ['a'], action: 'runs' }, { duration: 2, cast: ['a'], action: 'stops' }, { duration: 9, cast: [], action: 'rain' }] },
+    { style: { prompt: 'anime' }, count: 3, total: 15 },
+  );
+  assert.deepEqual(plan.scenes.map((s) => s.prompt.includes('Layla: red scarf')), [true, true, false]);
+  assert.equal(plan.scenes.reduce((n, s) => n + s.duration, 0), 15);
+  assert.throws(() => normalizePlan({ scenes: [{ action: 'x' }] }, { style: { prompt: 'a' }, count: 10 }));
 });
 
 test('only one worker holds a job, and a started job cannot start twice', async () => {

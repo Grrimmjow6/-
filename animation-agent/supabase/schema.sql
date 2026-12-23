@@ -43,3 +43,23 @@ drop policy if exists "app server media" on storage.objects;
 create policy "app server media" on storage.objects for all to authenticated
   using (bucket_id = 'media' and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'app_server')
   with check (bucket_id = 'media' and (select auth.jwt() -> 'app_metadata' ->> 'role') = 'app_server');
+
+-- Saved characters, reusable in every video.
+create table if not exists public.characters (
+  id text primary key,
+  name text not null,
+  look text not null default '',
+  file text not null,
+  created_at timestamptz not null default now()
+);
+alter table public.characters enable row level security;
+revoke all on public.characters from anon, authenticated;
+grant all on public.characters to service_role;
+grant select, insert, delete on public.characters to authenticated;
+grant delete on public.jobs to authenticated;
+drop policy if exists "app server" on public.characters;
+create policy "app server" on public.characters for all to authenticated
+  using ((select auth.jwt() -> 'app_metadata' ->> 'role') = 'app_server')
+  with check ((select auth.jwt() -> 'app_metadata' ->> 'role') = 'app_server');
+
+create index if not exists jobs_status_idx on public.jobs (status, updated_at);

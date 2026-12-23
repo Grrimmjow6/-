@@ -27,6 +27,15 @@
         <button type="button" id="clearImage" class="ghost small" hidden>إزالة</button>
       </label>
 
+      <h3>شخصياتك المحفوظة <small id="castHint"></small></h3>
+      <div class="cast" id="characters"></div>
+      <form class="newChar" id="newChar" hidden>
+        <input type="text" id="charName" maxlength="40" placeholder="اسم الشخصية" />
+        <input type="text" id="charLook" maxlength="500" placeholder="وصفها (اختياري): العمر، الشعر، الملابس، الألوان" />
+        <input type="file" id="charImage" accept="image/jpeg,image/png,image/webp" />
+        <div class="actions"><button class="primary">حفظ الشخصية</button><button type="button" id="charCancel" class="ghost">إلغاء</button></div>
+      </form>
+
       <h3>الستايل</h3>
       <div class="styles" id="styles"></div>
 
@@ -41,15 +50,18 @@
         </div>
       </div>
 
-      <h3>الطول: <b id="lenOut">5</b> ثانية</h3>
-      <input type="range" id="len" min="2" max="60" value="5" />
+      <h3>الطول: <b id="lenOut">15 ثانية</b></h3>
+      <input type="range" id="len" min="5" max="60" step="5" value="15" />
+
+      <h3>طريقة الربط بين المشاهد</h3>
+      <div class="chips" id="modes"></div>
+      <p class="muted hint" id="modeHint"></p>
 
       <details>
         <summary>إعدادات متقدمة</summary>
         <label class="toggle"><input type="checkbox" id="audio" checked /> صوت ومؤثرات وحوار</label>
-        <label class="toggle"><input type="checkbox" id="continuity" checked /> ربط المشاهد (كل مشهد يبدأ من آخر لقطة في السابق)</label>
         <label class="toggle"><input type="checkbox" id="stylize" checked /> حوّل صورتي للستايل قبل التحريك</label>
-        <label>عدد المشاهد <input type="number" id="scenes" min="1" max="12" placeholder="تلقائي" /></label>
+        <label>عدد المشاهد <input type="number" id="scenes" min="1" max="40" placeholder="تلقائي" /></label>
       </details>
 
       <button id="planBtn" class="primary">✍️ اكتب السيناريو</button>
@@ -59,6 +71,7 @@
     <section class="card" id="planCard" hidden>
       <h2>٢. السيناريو <small id="planTitle"></small></h2>
       <p id="logline" class="muted"></p>
+      <div id="planCast" class="planCast"></div>
       <div id="sceneList"></div>
       <div class="actions">
         <div class="estimate" id="estimate"></div>
@@ -70,6 +83,8 @@
     <!-- 3. Progress / result -->
     <section class="card" id="resultCard" hidden>
       <h2>٣. الإنتاج</h2>
+      <div class="bar" id="bar"><i></i></div>
+      <div class="cast" id="resultCast"></div>
       <div id="progress"></div>
       <video id="finalVideo" controls playsinline hidden></video>
       <p id="stopNote" class="note" hidden></p>
@@ -77,6 +92,7 @@
         <button id="resumeBtn" class="primary" hidden>▶️ متابعة من حيث توقف</button>
         <a id="download" class="primary button" download>⬇️ تحميل</a>
         <button id="newBtn" class="ghost">✨ فكرة جديدة</button>
+        <button id="deleteBtn" class="ghost">🗑 حذف</button>
       </div>
       <ul id="log" class="log"></ul>
     </section>

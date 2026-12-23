@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { styleId: null, aspect: null, resolution: null, image: null, job: null, cfg: null, timer: null };
+const state = { styleId: null, aspect: null, resolution: null, image: null, mode: 'cast', characters: [], picked: new Set(), job: null, cfg: null, timer: null };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -46,6 +46,12 @@ function chips(el, values, current, onPick, label = (v) => v) {
   }
 }
 
+const RESOLUTION_LABEL = { fast: '⚡ سريعة', high: '💎 عالية (تستهلك حصة أكثر)' };
+const MODES = {
+  cast: ['🎭 ثبات الشخصيات', 'تُرسم كل شخصية مرة واحدة، ثم يبدأ كل مشهد بلقطة مرسومة منها. الأفضل للقصص والفيديوهات الطويلة.'],
+  flow: ['🎞 لقطة متواصلة', 'يبدأ كل مشهد من آخر لقطة في المشهد السابق. مناسبة للمقاطع القصيرة، وقد تتغير الأشكال إذا طال الفيديو.'],
+};
+const clock = (n) => (n < 60 ? `${n} ثانية` : `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')} دقيقة`);
 const ASPECT_LABEL = { '9:16': '📱 9:16', '16:9': '🖥 16:9', '1:1': '⬛ 1:1', '4:3': '4:3', '3:4': '3:4', '21:9': '🎞 21:9' };
 
 async function init() {
@@ -70,17 +76,25 @@ async function init() {
     st.appendChild(b);
   });
   chips($('aspects'), cfg.aspects.filter((a) => ASPECT_LABEL[a]), state.aspect, (v) => (state.aspect = v), (v) => ASPECT_LABEL[v]);
-  chips($('resolutions'), cfg.resolutions, state.resolution, (v) => (state.resolution = v));
+  chips($('resolutions'), cfg.resolutions, state.resolution, (v) => (state.resolution = v), (v) => RESOLUTION_LABEL[v] || v);
+  const showMode = (v) => {
+    state.mode = v;
+    $('modeHint').textContent = MODES[v][1];
+  };
+  chips($('modes'), Object.keys(MODES), state.mode, showMode, (v) => MODES[v][0]);
+  showMode(state.mode);
   $('len').oninput = updateCostHint;
   updateCostHint();
   setupImage();
-  loadGallery();
+  setupCharacters();
+  await loadGallery(); // asks for the password once, before anything else needs it
+  api('/api/characters').then(showCharacters).catch(() => {});
 }
 
 function updateCostHint() {
   const len = Number($('len').value);
   const price = state.cfg.pricePerSecond[state.resolution] ?? 0;
-  $('lenOut').textContent = `${len}`;
+  $('lenOut').textContent = clock(len);
   $('planBtn').textContent = price ? `✍️ اكتب السيناريو  ·  الفيديو تقريباً $${(len * price).toFixed(2)}` : '✍️ اكتب السيناريو';
 }
 
@@ -131,6 +145,57 @@ async function shrink(file) {
   return new Promise((ok, bad) => canvas.toBlob((b) => (b ? ok(b) : bad(new Error('toBlob'))), 'image/jpeg', 0.9));
 }
 
+function setupCharacters() {
+  const form = $('newChar');
+  $('charCancel').onclick = () => (form.hidden = true);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const file = $('charImage').files[0];
+    if (!$('charName').value.trim() || !file) return toast('اكتب الاسم واختر صورة');
+    const fd = new FormData();
+    fd.append('name', $('charName').value);
+    fd.append('look', $('charLook').value);
+    const save = form.querySelector('.primary');
+    save.disabled = true;
+    try {
+      fd.append('image', await shrink(file), 'character.jpg');
+      showCharacters(await api('/api/characters', { method: 'POST', body: fd }));
+      form.reset();
+      form.hidden = true;
+    } catch (err) {
+      toast(err.message || 'تعذّر فتح هذه الصورة');
+    } finally {
+      save.disabled = false;
+    }
+  };
+}
+
+function showCharacters(list) {
+  state.characters = list;
+  state.picked = new Set([...state.picked].filter((id) => list.some((c) => c.id === id)));
+  const box = $('characters');
+  box.innerHTML = list
+    .map((c) => `<div class="char${state.picked.has(c.id) ? ' on' : ''}" data-id="${esc(c.id)}" role="button" tabindex="0">
+      <img src="${esc(c.imageUrl)}" alt="" /><span>${esc(c.name)}</span><button type="button" class="x" aria-label="حذف ${esc(c.name)}">✕</button></div>`)
+    .join('') + '<div class="char add" role="button" tabindex="0"><b>＋</b><span>إضافة</span></div>';
+  $('castHint').textContent = state.picked.size ? `اخترت ${state.picked.size}` : '(اختياري) اضغط على الشخصية لاستخدامها';
+  box.querySelectorAll('.char').forEach((el) => {
+    el.onkeydown = (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); el.click(); } };
+    el.onclick = async (e) => {
+      const { id } = el.dataset;
+      if (!id) return void ($('newChar').hidden = false);
+      if (e.target.closest('.x')) {
+        if (!confirm('حذف هذه الشخصية نهائياً؟')) return;
+        return api(`/api/characters/${id}`, { method: 'DELETE' }).then(showCharacters).catch((err) => toast(err.message));
+      }
+      if (state.picked.has(id)) state.picked.delete(id);
+      else if (state.picked.size >= state.cfg.maxCast) return toast(`يمكنك اختيار ${state.cfg.maxCast} شخصيات كحد أقصى`);
+      else state.picked.add(id);
+      showCharacters(state.characters);
+    };
+  });
+}
+
 async function makePlan() {
   const idea = $('idea').value.trim();
   if (!idea && !state.image) return toast('اكتب فكرة أو أضف صورة');
@@ -141,7 +206,8 @@ async function makePlan() {
   fd.append('resolution', state.resolution);
   fd.append('totalSeconds', $('len').value);
   fd.append('audio', $('audio').checked);
-  fd.append('continuity', $('continuity').checked);
+  fd.append('mode', state.mode);
+  fd.append('characterIds', [...state.picked].join(','));
   fd.append('stylizeImage', $('stylize').checked);
   if ($('scenes').value) fd.append('sceneCount', $('scenes').value);
   if (state.image) fd.append('image', state.image, 'photo.jpg');
@@ -166,6 +232,7 @@ function showPlan(job) {
   $('resultCard').hidden = true;
   $('planTitle').textContent = job.plan.title_ar;
   $('logline').textContent = job.plan.logline_ar;
+  $('planCast').innerHTML = job.plan.cast.filter((c) => c.look).map((c) => `<p><b>🎭 ${esc(c.name)}</b> <span dir="ltr">${esc(c.look)}</span></p>`).join('');
   $('sceneList').innerHTML = job.plan.scenes
     .map(
       (s, i) => `
@@ -192,7 +259,7 @@ function editedScenes() {
 function renderEstimate() {
   const secs = editedScenes().reduce((n, s) => n + (s.duration || 0), 0);
   const price = state.cfg.pricePerSecond[state.job.input.resolution] ?? 0;
-  $('estimate').innerHTML = `⏱ <b>${secs}</b> ثانية · ${price ? `💵 تقريباً <b>$${(secs * price).toFixed(2)}</b>` : '💚 <b>مجاني</b>'}`;
+  $('estimate').innerHTML = `⏱ <b>${clock(secs)}</b> · ${price ? `💵 تقريباً <b>$${(secs * price).toFixed(2)}</b>` : '💚 <b>مجاني</b>'}`;
 }
 
 async function produce() {
@@ -231,7 +298,7 @@ function follow(job) {
         if (j.status !== 'generating') {
           clearInterval(state.timer);
           loadGallery();
-          if (j.status === 'failed') toast(j.error);
+          if (j.status !== 'done') toast(j.error);
         }
       } catch (err) {
         toast(err.message);
@@ -242,28 +309,81 @@ function follow(job) {
 
 function renderProgress(job) {
   const icon = (s) => (s.status === 'done' ? '✅' : s.status === 'generating' ? '<span class="spin"></span>' : '▫️');
-  $('progress').innerHTML =
-    (job.styledImageUrl ? `<div class="prog">🎨 الصورة بعد التحويل <img src="${job.styledImageUrl}" style="width:70px;border-radius:6px;margin-inline-start:auto"></div>` : '') +
-    job.plan.scenes
-      .map(
-        (s, i) => `<div class="prog">${icon(s)} مشهد ${i + 1} <span class="muted">${esc(s.caption_ar)}</span>
-        ${s.videoUrl ? `<video src="${s.videoUrl}" muted loop autoplay playsinline></video>` : ''}</div>`,
-      )
-      .join('');
+  const busy = job.status === 'generating';
+  const { cast, scenes } = job.plan;
+  // Every scene is one unit of work, every opening frame about a fifth of one.
+  const done5 = scenes.reduce((n, s) => n + (s.status === 'done' ? 6 : s.frameUrl ? 1 : 0), 0);
+  $('bar').hidden = !busy;
+  $('bar').firstElementChild.style.width = `${Math.max(3, Math.round((done5 / (scenes.length * 6 + 1)) * 100))}%`;
+
+  $('resultCast').innerHTML = cast.filter((c) => c.imageUrl)
+    .map((c) => `<div class="char"><img src="${esc(c.imageUrl)}" alt="" /><span>${esc(c.name)}</span>
+      ${c.saved ? '' : `<button type="button" class="ghost keep" data-id="${esc(c.id)}">💾 حفظ</button>`}</div>`).join('');
+  $('resultCast').querySelectorAll('.keep').forEach((el) => (el.onclick = () => keepCharacter(job, cast.find((c) => c.id === el.dataset.id))));
+
+  $('progress').innerHTML = scenes
+    .map((s, i) => `<div class="prog">${icon(s)} <div>مشهد ${i + 1}<br /><span class="muted">${esc(s.caption_ar)}</span></div>
+      <div class="side">${!busy && job.editable && job.status !== 'planned' && (s.status === 'done' || s.frameUrl) ? `<button type="button" class="ghost redo" data-i="${i}">🔄 إعادة</button>` : ''}
+      ${s.videoUrl ? `<video src="${esc(s.videoUrl)}" ${s.frameUrl ? `poster="${esc(s.frameUrl)}"` : ''} preload="metadata" muted loop playsinline></video>`
+        : s.frameUrl ? `<img src="${esc(s.frameUrl)}" alt="" />` : ''}</div></div>`)
+    .join('');
+  $('progress').querySelectorAll('video').forEach((v) => (v.onclick = () => (v.paused ? v.play() : v.pause())));
+  $('progress').querySelectorAll('.redo').forEach((el) => (el.onclick = () => openRedo(job, Number(el.dataset.i), el.closest('.prog'))));
   $('log').innerHTML = job.log.slice().reverse().map((l) => `<li>${new Date(l.t).toLocaleTimeString('ar')} — ${esc(l.msg)}</li>`).join('');
   const done = job.status === 'done';
   $('finalVideo').hidden = !done;
-  const failed = job.status === 'failed';
+  const waiting = job.status === 'waiting';
+  const failed = job.status === 'failed' || waiting;
   $('resultActions').hidden = !(done || failed);
   $('resumeBtn').hidden = !failed;
   $('stopNote').hidden = !failed;
-  $('stopNote').textContent = failed ? `⏸ ${job.error}` : '';
+  $('stopNote').textContent = failed ? `${waiting ? '🌙' : '⏸'} ${job.error}` : '';
   $('download').hidden = !done;
   if (done && $('finalVideo').getAttribute('src') !== job.videoUrl) {
     $('finalVideo').src = job.videoUrl;
     // Supabase links are cross-origin, where only its own parameter forces a download.
     $('download').href = job.videoUrl + (job.videoUrl.startsWith('http') ? '&download=animation.mp4' : '');
     $('download').download = `${job.plan.title_ar}.mp4`;
+  }
+}
+
+function openRedo(job, i, row) {
+  document.querySelector('.redoBox')?.remove();
+  const box = document.createElement('div');
+  box.className = 'redoBox';
+  box.innerHTML = `<p class="muted">عدّل وصف المشهد إذا أردت، أو اتركه كما هو لمحاولة جديدة.</p>
+    <textarea rows="5" dir="ltr">${esc(job.plan.scenes[i].prompt)}</textarea>
+    <div class="actions"><button type="button" class="primary">🔄 أعد المشهد ${i + 1}</button><button type="button" class="ghost">إلغاء</button></div>`;
+  const [go, cancel] = box.querySelectorAll('button');
+  cancel.onclick = () => box.remove();
+  go.onclick = async () => {
+    go.disabled = true;
+    try {
+      follow(await api(`/api/jobs/${job.id}/scenes/${i}/redo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: box.querySelector('textarea').value }),
+      }));
+    } catch (err) {
+      toast(err.message);
+      go.disabled = false;
+    }
+  };
+  row.after(box);
+}
+
+async function keepCharacter(job, c) {
+  const name = prompt('اسم الشخصية:', c.name);
+  if (!name?.trim()) return;
+  const fd = new FormData();
+  fd.append('name', name);
+  fd.append('jobId', job.id);
+  fd.append('castId', c.id);
+  try {
+    showCharacters(await api('/api/characters', { method: 'POST', body: fd }));
+    toast('تم الحفظ. تجدها في «شخصياتك المحفوظة»');
+  } catch (err) {
+    toast(err.message);
   }
 }
 
@@ -274,7 +394,7 @@ async function loadGallery() {
     $('gallery').innerHTML = jobs
       .map(
         (j) => `<div class="thumb" data-id="${j.id}">
-        ${j.videoUrl ? `<video src="${j.videoUrl}#t=0.5" muted preload="metadata"></video>` : `<div class="ph">${j.status === 'failed' ? '⚠️' : j.status === 'planned' ? '📝' : '⏳'}</div>`}
+        ${j.videoUrl ? `<video src="${j.videoUrl}#t=0.5" muted preload="metadata"></video>` : `<div class="ph">${j.status === 'failed' ? '⚠️' : j.status === 'waiting' ? '🌙' : j.status === 'planned' ? '📝' : '⏳'}</div>`}
         <div>${esc(j.plan?.title_ar || j.input.idea || '…')}</div></div>`,
       )
       .join('');
@@ -302,6 +422,16 @@ $('resumeBtn').onclick = async () => {
     toast(err.message);
   } finally {
     $('resumeBtn').disabled = false;
+  }
+};
+$('deleteBtn').onclick = async () => {
+  if (!confirm('حذف هذا الفيديو وكل ملفاته نهائياً؟')) return;
+  try {
+    await api(`/api/jobs/${state.job.id}`, { method: 'DELETE' });
+    $('resultCard').hidden = true;
+    loadGallery();
+  } catch (err) {
+    toast(err.message);
   }
 };
 $('newBtn').onclick = () => {

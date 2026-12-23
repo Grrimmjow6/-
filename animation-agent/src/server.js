@@ -2,9 +2,9 @@ import express from 'express';
 import multer from 'multer';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { config, LIMITS, ASPECTS } from './config.js';
+import { config, LIMITS, ASPECTS, MAX_CAST } from './config.js';
 import { STYLES } from './styles.js';
-import { createPlan, startProduction } from './pipeline.js';
+import { createPlan, startProduction, redoScene, resumeWaiting } from './pipeline.js';
 import { store, usingSupabase } from './store.js';
 import { kick } from './runner.js';
 import { telegramWebhook } from './telegram.js';
@@ -29,19 +29,24 @@ function auth(req, res, next) {
 
 /** What the browser sees: the job plus temporary links to its media. */
 async function view(jobs, { scenes = true } = {}) {
-  const names = (j) => [j.output, ...(scenes ? [j.input.imageFile, j.styledImage, ...j.plan.scenes.map((s) => s.file)] : [])];
-  const links = await store.links(jobs.flatMap((j) => names(j).filter(Boolean).map((n) => `${j.id}/${n}`)));
+  const paths = (j) => [
+    j.output, ...(scenes ? [j.input.imageFile, j.styledImage, ...j.plan.scenes.flatMap((s) => [s.file, s.frame])] : []),
+  ].filter(Boolean).map((n) => `${j.id}/${n}`).concat(scenes ? (j.plan.cast || []).map((c) => c.ref).filter(Boolean) : []);
+  const links = await store.links([...new Set(jobs.flatMap(paths))]);
   return jobs.map((j) => {
     const link = (name) => (name && links.get(`${j.id}/${name}`)) || null;
     return {
       id: j.id, createdAt: j.createdAt, status: j.status, error: j.error, input: j.input, estimate: j.estimate,
-      log: j.log.slice(-30),
+      log: j.log.slice(-30), editable: j.version === 2,
       styledImageUrl: link(j.styledImage),
       videoUrl: link(j.output),
       plan: {
         ...j.plan,
-        scenes: j.plan.scenes.map(({ prompt, duration, caption_ar, status, file }) => ({
-          prompt, duration, caption_ar, status, videoUrl: link(file),
+        cast: (j.plan.cast || []).map(({ id, name, name_ar, look, ref }) => ({
+          id, name: name_ar || name, look, imageUrl: (ref && links.get(ref)) || null, saved: !!ref?.startsWith('characters/'),
+        })),
+        scenes: j.plan.scenes.map(({ prompt, duration, caption_ar, status, file, frame }) => ({
+          prompt, duration, caption_ar, status, videoUrl: link(file), frameUrl: link(frame),
         })),
       },
     };
@@ -69,6 +74,7 @@ export function createServer() {
       minScene: LIMITS.minScene,
       maxScene: LIMITS.maxScene,
       maxTotalSeconds: config.maxTotalSeconds,
+      maxCast: MAX_CAST,
       defaults: { resolution: config.defaultResolution, aspect: config.defaultAspect },
       passwordRequired: !!config.appPassword,
       free: config.engine === 'free',
@@ -80,7 +86,7 @@ export function createServer() {
 
   app.post('/api/plan', auth, upload.single('image'), wrap(async (req, res) => {
     const image = req.file && { buffer: req.file.buffer, mimetype: req.file.mimetype };
-    res.json(await viewOne(await createPlan(req.body, { image })));
+    res.json(await viewOne(await createPlan(req.body, { image, characterIds: String(req.body.characterIds || '').split(',').filter(Boolean) })));
   }));
 
   // Approve a plan, or resume a job that stopped (finished scenes are kept).
@@ -102,6 +108,58 @@ export function createServer() {
     res.json(await viewOne(job));
   }));
 
+  app.delete('/api/jobs/:id', auth, wrap(async (req, res) => {
+    // Hold the job first, so nothing is still writing files into it.
+    if (!(await store.claim(req.params.id, 60_000))) throw new Error('انتظر حتى ينتهي الإنتاج');
+    await store.deleteJob(req.params.id);
+    res.json({ ok: true });
+  }));
+
+  app.post('/api/jobs/:id/scenes/:index/redo', auth, wrap(async (req, res) => {
+    const job = await redoScene(req.params.id, Number(req.params.index), { prompt: req.body?.prompt });
+    kick(job.id);
+    res.json(await viewOne(job));
+  }));
+
+  // Saved characters: from an uploaded picture, or from a character drawn for a video.
+  const characters = async () => {
+    const all = await store.listCharacters();
+    const links = await store.links(all.map((c) => c.file));
+    return all.map(({ id, name, look, file }) => ({ id, name, look, imageUrl: links.get(file) || null }));
+  };
+  app.get('/api/characters', auth, wrap(async (_req, res) => res.json(await characters())));
+  app.post('/api/characters', auth, upload.single('image'), wrap(async (req, res) => {
+    const { jobId, castId } = req.body;
+    let look = String(req.body.look || '').trim().slice(0, 500);
+    let picture = req.file;
+    if (!picture && /^[a-f0-9]{8}$/.test(jobId || '')) {
+      const member = (await store.getJob(jobId))?.plan.cast?.find((c) => c.id === castId);
+      if (!member?.ref) throw new Error('صورة الشخصية غير جاهزة');
+      const [dir, file] = member.ref.split('/');
+      look ||= member.look;
+      picture = { buffer: await store.getFile(dir, file), mimetype: { png: 'image/png', webp: 'image/webp' }[file.split('.').pop()] || 'image/jpeg' };
+    }
+    const name = String(req.body.name || '').trim().slice(0, 40);
+    if (!name || !picture) throw new Error('الشخصية تحتاج اسماً وصورة');
+    const id = crypto.randomUUID().slice(0, 8);
+    const file = `${id}.${picture.mimetype.split('/')[1].replace('jpeg', 'jpg')}`;
+    await store.putFile('characters', file, picture.buffer, picture.mimetype);
+    await store.saveCharacter({ id, name, look, file: `characters/${file}` });
+    res.json(await characters());
+  }));
+  app.delete('/api/characters/:id', auth, wrap(async (req, res) => {
+    await store.deleteCharacter(req.params.id);
+    res.json(await characters());
+  }));
+
+  // Called every hour by the database's scheduler. Needs no password: all it can do is go on
+  // with a video the owner already started, and never twice within 25 minutes.
+  app.post('/api/cron', wrap(async (_req, res) => {
+    const id = await resumeWaiting();
+    if (id) kick(id);
+    res.json({ resumed: !!id });
+  }));
+
   app.get('/api/jobs', auth, wrap(async (_req, res) => res.json(await view(await store.listJobs(30), { scenes: false }))));
 
   app.post('/api/telegram', telegramWebhook);
@@ -111,7 +169,7 @@ export function createServer() {
     app.use(express.static(path.join(config.root, 'public')));
     if (!usingSupabase) {
       app.use('/media', (req, res, next) => {
-        if (!/^\/[a-f0-9]{8}\/[\w-]+\.(mp4|jpg|png|webp)$/.test(req.path)) return res.sendStatus(404);
+        if (!/^\/(?:[a-f0-9]{8}|characters)\/[\w-]+\.(mp4|jpg|png|webp)$/.test(req.path)) return res.sendStatus(404);
         express.static(path.join(config.dataDir, 'jobs'))(req, res, next);
       });
     }

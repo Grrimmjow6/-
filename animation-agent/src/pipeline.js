@@ -1,17 +1,21 @@
 import crypto from 'node:crypto';
-import { config, LIMITS, ASPECTS, MAX_SCENES } from './config.js';
+import { config, LIMITS, ASPECTS, MAX_CAST, MAX_SCENES } from './config.js';
 import { getStyle } from './styles.js';
 import { planVideo } from './director.js';
 import { generateImage, submitVideo, getVideoStatus, downloadVideo } from './openrouter.js';
-import { generateClip, restyleImage } from './spaces.js';
-import { lastFrame, concatClips, mockClip, frameSize } from './ffmpeg.js';
+import { generateClip, generatePicture, QuotaError } from './spaces.js';
+import { lastFrame, finishClip, joinClips, mockClip, mockImage, frameSize, pictureSize, outputSize } from './ffmpeg.js';
 import { store } from './store.js';
 
 // A Vercel function lives at most 300s, so production is a series of short steps whose
 // results are saved. Any later invocation can pick the job up where it stopped.
 const STEP_TIMEOUT = 215_000;
-const RUN_BUDGET = 60_000; // start another step only this early in an invocation
+const RUN_BUDGET = 50_000; // start another step only this early in an invocation
 const LEASE = 310_000;
+const PARALLEL_CLIPS = 2; // independent scenes rendered side by side
+
+/** A job in one of these can be started (again). "waiting" = the free quota ran out. */
+export const STARTABLE = ['planned', 'failed', 'waiting'];
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const log = (job, msg) => {
@@ -38,16 +42,20 @@ function normalizeInput(input) {
     totalSeconds: clamp(Math.round(Number(input.totalSeconds) || 5), LIMITS.minScene, config.maxTotalSeconds),
     sceneCount: input.sceneCount ? clamp(Math.round(Number(input.sceneCount)) || 1, 1, MAX_SCENES) : undefined,
     audio: on(input.audio),
-    continuity: on(input.continuity),
+    // 'cast': every scene opens on a frame painted from the character pictures.
+    // 'flow': every scene goes on from the last frame of the one before, as one long take.
+    mode: input.mode === 'flow' ? 'flow' : 'cast',
     stylizeImage: on(input.stylizeImage),
   };
 }
 
 /** Step 1: the director writes the shot plan. image: optional { buffer, mimetype } */
-export async function createPlan(rawInput, { image, source = 'web', owner = '' } = {}) {
+export async function createPlan(rawInput, { image, source = 'web', owner = '', characterIds = [] } = {}) {
   const input = normalizeInput(rawInput);
   if (!input.idea && !image) throw new Error('اكتب فكرة أو ارفع صورة');
+  const saved = characterIds.length ? (await store.listCharacters()).filter((c) => characterIds.includes(c.id)).slice(0, MAX_CAST) : [];
   const job = {
+    version: 2,
     id: crypto.randomUUID().slice(0, 8),
     createdAt: Date.now(),
     source, owner, input,
@@ -55,7 +63,7 @@ export async function createPlan(rawInput, { image, source = 'web', owner = '' }
     plan: null, estimate: null, output: null, error: null, log: [],
   };
   // Nothing is stored if planning fails: the error goes straight back to the user.
-  job.plan = config.mock ? mockPlan(input) : await planVideo({ ...input, imageDataUrl: image && dataUrl(image) });
+  job.plan = config.mock ? mockPlan(input, saved) : await planVideo({ ...input, saved, imageDataUrl: image && dataUrl(image) });
   if (image) {
     input.imageFile = `input.${extOf(image.mimetype)}`;
     await store.putFile(job.id, input.imageFile, image.buffer, image.mimetype);
@@ -74,7 +82,7 @@ export async function startProduction(id, { scenes, extra } = {}) {
     const job = await store.getJob(id);
     if (!job) throw new Error('الطلب غير موجود');
     if (job.status === 'planned' && scenes) applyEdits(job, scenes);
-    else if (!['planned', 'failed'].includes(job.status)) throw new Error('هذا الطلب بدأ أو انتهى');
+    else if (!STARTABLE.includes(job.status)) throw new Error('هذا الطلب بدأ أو انتهى');
     const { seconds } = estimateCost(job.plan.scenes, job.input.resolution);
     if (seconds > config.maxTotalSeconds) throw new Error(`المدة الكلية أكثر من ${config.maxTotalSeconds} ثانية`);
     Object.assign(job, extra, { status: 'generating', error: null });
@@ -87,13 +95,52 @@ export async function startProduction(id, { scenes, extra } = {}) {
 
 function applyEdits(job, scenes) {
   if (!Array.isArray(scenes) || !scenes.length) throw new Error('الخطة فارغة');
-  job.plan.scenes = scenes.slice(0, MAX_SCENES).map((s, i) => ({
-    prompt: String(s.prompt || job.plan.scenes[i]?.prompt || '').slice(0, 4000),
-    caption_ar: String(s.caption_ar ?? '').slice(0, 300),
-    duration: clamp(Math.round(Number(s.duration) || LIMITS.maxScene), LIMITS.minScene, LIMITS.maxScene),
-    status: 'pending',
-  }));
+  job.plan.scenes = scenes.slice(0, MAX_SCENES).map((s, i) => {
+    const old = job.plan.scenes[i];
+    const prompt = String(s.prompt || old?.prompt || '').slice(0, 4000);
+    return {
+      cast: old?.cast || [],
+      place: old?.place || '',
+      still: prompt === old?.prompt ? old.still : '', // the old opening frame no longer fits
+      prompt,
+      caption_ar: String(s.caption_ar ?? old?.caption_ar ?? '').slice(0, 300),
+      duration: clamp(Math.round(Number(s.duration) || LIMITS.maxScene), LIMITS.minScene, LIMITS.maxScene),
+      status: 'pending',
+    };
+  });
   job.estimate = estimateCost(job.plan.scenes, job.input.resolution);
+}
+
+/** Make one scene again, with a new prompt if given, and rebuild the final video. */
+export async function redoScene(id, index, { prompt } = {}) {
+  if (!(await store.claim(id, 30_000))) throw new Error('هذا الطلب قيد التنفيذ حالياً');
+  try {
+    const job = await store.getJob(id);
+    const scene = job?.plan.scenes[index];
+    if (!scene) throw new Error('المشهد غير موجود');
+    if (job.version !== 2) throw new Error('هذا الفيديو من نسخة قديمة ولا يمكن تعديل مشاهده');
+    if (!['done', ...STARTABLE].includes(job.status) || job.status === 'planned') throw new Error('انتظر حتى ينتهي الإنتاج');
+    if (prompt && prompt !== scene.prompt) {
+      scene.prompt = String(prompt).slice(0, 4000);
+      scene.still = '';
+    }
+    scene.take = (scene.take || 1) + 1;
+    Object.assign(scene, { status: 'pending', file: null, frame: null });
+    Object.assign(job, { status: 'generating', error: null, output: null });
+    log(job, `إعادة المشهد ${index + 1}`);
+    await store.saveJob(job);
+    return job;
+  } finally {
+    await store.release(id);
+  }
+}
+
+/** Resume the job that has waited longest for free quota. Returns its id, if any. */
+export async function resumeWaiting(minWaitMs = 25 * 60_000) {
+  const [job] = await store.listByStatus('waiting', 1);
+  if (!job || Date.now() - job.updatedAt < minWaitMs) return null;
+  await startProduction(job.id);
+  return job.id;
 }
 
 /**
@@ -115,7 +162,7 @@ export async function runJob(id, { onUpdate = async () => {}, budget = RUN_BUDGE
       try {
         await step(job, save);
       } catch (err) {
-        job.status = 'failed';
+        job.status = err instanceof QuotaError && config.hfToken ? 'waiting' : 'failed';
         job.error = err.message;
         job.plan.scenes.forEach((s) => s.status === 'generating' && (s.status = 'pending'));
         log(job, `توقف: ${err.message}`);
@@ -128,85 +175,168 @@ export async function runJob(id, { onUpdate = async () => {}, budget = RUN_BUDGE
   return job;
 }
 
-/** Do the next missing piece of work: restyle the photo, render one scene, or join. */
+const pathOf = (job, name) => `${job.id}/${name}`;
+async function readPicture(path) {
+  const [dir, name] = path.split('/');
+  return { buffer: await store.getFile(dir, name), mimetype: mimeOf(name) };
+}
+
+/** Make a picture, store it as `<name>.<ext>` and return the file name. */
+async function paint(job, name, { prompt, references = [], ...size }) {
+  let out;
+  if (config.mock) out = { contentType: 'image/jpeg', buffer: await mockImage(size) };
+  else out = await generatePicture({ prompt, references, ...size, timeoutMs: 120_000 });
+  const mime = /^image\/(png|webp|jpeg)$/.test(out.contentType) ? out.contentType : 'image/png';
+  const file = `${name}.${extOf(mime)}`;
+  await store.putFile(job.id, file, out.buffer, mime);
+  return file;
+}
+
+/**
+ * Do the next missing piece of work, in this order: restyle the photo, draw each character
+ * once, paint every scene's opening frame from those drawings, animate, join.
+ */
 async function step(job, save) {
   const { input, plan } = job;
-  const size = frameSize(input.resolution, input.aspect);
 
   if (input.imageFile && input.stylizeImage && !job.imageReady) {
     job.imageReady = true; // one try only; on failure the original photo is used
     if (!config.mock && input.styleId !== 'cinematic') {
       log(job, 'تحويل الصورة إلى الستايل المختار…');
       await save();
-      await stylize(job, size);
-      return;
+      return stylize(job);
     }
   }
 
-  const i = plan.scenes.findIndex((s) => s.status !== 'done');
-  if (i >= 0) return renderScene(job, i, size, save);
+  const painted = config.engine === 'free' && input.mode !== 'flow' && plan.scenes.length > 1;
+  if (painted || (plan.cast || []).some((c) => c.ref)) {
+    const next = await paintNext(job, painted, save);
+    if (next) return;
+  }
+
+  const pending = plan.scenes.flatMap((s, i) => (s.status === 'done' ? [] : [i]));
+  if (pending.length) {
+    // Scenes with their own opening frame do not depend on each other.
+    const batch = painted ? pending.slice(0, PARALLEL_CLIPS) : pending.slice(0, 1);
+    const results = await Promise.allSettled(batch.map((i) => renderScene(job, i, painted, save)));
+    const failed = results.find((r) => r.status === 'rejected');
+    if (failed) throw failed.reason;
+    return;
+  }
 
   log(job, 'تركيب الفيديو النهائي…');
   await save();
   const clips = await Promise.all(plan.scenes.map((s) => store.getFile(job.id, s.file)));
-  await store.putFile(job.id, 'final.mp4', await concatClips(clips, { ...size, audio: input.audio }), 'video/mp4');
-  job.output = 'final.mp4';
+  const version = (job.finals = (job.finals || 0) + 1); // a new name, so no old copy is served from a cache
+  const name = version === 1 ? 'final.mp4' : `final-${version}.mp4`;
+  await store.putFile(job.id, name, await joinClips(clips), 'video/mp4');
+  job.output = name;
   job.status = 'done';
   log(job, 'الفيديو جاهز 🎉');
 }
 
-async function stylize(job, size) {
+const startsFromPhoto = (job, i) => i === 0 && !!job.input.imageFile;
+
+/** Draw the next missing character or opening frame. Returns false when nothing is missing. */
+async function paintNext(job, painted, save) {
+  const { input, plan } = job;
+  const style = getStyle(input.styleId).prompt;
+  const used = new Set(plan.scenes.flatMap((s) => s.cast || []));
+
+  for (const [i, c] of (plan.cast || []).entries()) {
+    if (c.ref || !used.has(c.id)) continue;
+    if (c.id === 'photo') {
+      c.ref = pathOf(job, job.styledImage || input.imageFile);
+      continue;
+    }
+    log(job, `رسم الشخصية: ${c.name_ar}`);
+    await save();
+    c.ref = pathOf(job, await paint(job, `cast-${i + 1}`, {
+      prompt: `${style}. Character design reference of one single character: ${c.look}. Full body from head to feet, neutral standing pose, facing the viewer, plain light gray background, soft even light. Only this character, shown once. No text, no watermark.`,
+      width: 768, height: 1024,
+    }));
+    return true;
+  }
+
+  const i = plan.scenes.findIndex((s, n) => (painted || n === 0) && s.status !== 'done' && !s.frame && !startsFromPhoto(job, n));
+  if (i < 0) return false;
+  const scene = plan.scenes[i];
+  log(job, `رسم أول لقطة للمشهد ${i + 1}/${plan.scenes.length}`);
+  await save();
+  const cast = (plan.cast || []).filter((c) => c.ref && scene.cast?.includes(c.id));
+  // An earlier frame in the same location keeps the scenery the same too.
+  const placeFrame = scene.place && plan.scenes.find((s, n) => n !== i && s.frame && s.place === scene.place)?.frame;
+  const references = await Promise.all([...cast.map((c) => c.ref), ...(placeFrame ? [pathOf(job, placeFrame)] : [])].map(readPicture));
+  const prompt = [
+    `${style}.`,
+    `A single full-frame film still, not a collage: ${scene.still || `the opening frame of this shot: ${scene.prompt}`}`,
+    ...cast.map((c, n) => `${c.name} is the character in image ${n + 1}${c.look ? ` (${c.look})` : ''}. Keep the same face, hair, clothes, colors and proportions as in image ${n + 1}, but take the pose, size and background from the description.`),
+    ...(placeFrame ? [`Image ${cast.length + 1} shows the same location earlier in the film: keep its scenery, colors and light, but use the new framing and poses described here.`] : []),
+    'Each character appears only once. No text, no watermark, no borders.',
+  ].join(' ');
+  scene.frame = await paint(job, `frame-${i + 1}-t${scene.take || 1}`, { prompt, references, ...pictureSize(input.aspect) });
+  return true;
+}
+
+async function stylize(job) {
   const { input } = job;
   try {
-    const image = { buffer: await store.getFile(job.id, input.imageFile), mimetype: mimeOf(input.imageFile) };
+    const image = await readPicture(pathOf(job, input.imageFile));
     const prompt = `Redraw this image in this style: ${getStyle(input.styleId).prompt}. Keep the same subjects, poses, composition and framing. No text, no watermark.`;
-    let out;
     if (config.engine === 'free') {
-      out = await restyleImage({ prompt, image, ...size, timeoutMs: 120_000 });
-    } else {
-      const m = (await generateImage({ imageDataUrl: dataUrl(image), prompt: `${prompt} Aspect ratio ${input.aspect}.` }))
-        .match(/^data:(image\/\w+);base64,(.+)$/);
-      if (!m) throw new Error('Image model returned no image data');
-      out = { contentType: m[1], buffer: Buffer.from(m[2], 'base64') };
+      job.styledImage = await paint(job, 'styled', { prompt, references: [image], ...pictureSize(input.aspect) });
+      return;
     }
-    const mime = /^image\/(png|webp|jpeg)$/.test(out.contentType) ? out.contentType : 'image/png';
-    const name = `styled.${extOf(mime)}`;
-    await store.putFile(job.id, name, out.buffer, mime);
+    const m = (await generateImage({ imageDataUrl: dataUrl(image), prompt: `${prompt} Aspect ratio ${input.aspect}.` }))
+      .match(/^data:(image\/(?:png|webp|jpeg));base64,(.+)$/);
+    if (!m) throw new Error('Image model returned no image data');
+    const name = `styled.${extOf(m[1])}`;
+    await store.putFile(job.id, name, Buffer.from(m[2], 'base64'), m[1]);
     job.styledImage = name;
   } catch (err) {
+    if (err instanceof QuotaError) {
+      job.imageReady = false; // try again when there is quota
+      throw err;
+    }
     log(job, `تعذّر تحويل الصورة، سنستخدم الأصلية (${err.message})`);
   }
 }
 
-async function renderScene(job, i, size, save) {
+async function renderScene(job, i, painted, save) {
   const { input, plan } = job;
   const scene = plan.scenes[i];
+  const size = frameSize(input.resolution, input.aspect);
   scene.status = 'generating';
-  log(job, `توليد المشهد ${i + 1}/${plan.scenes.length}…`);
+  log(job, `تحريك المشهد ${i + 1}/${plan.scenes.length}…`);
   await save();
 
-  let startName = null;
-  if (i === 0) startName = job.styledImage || input.imageFile;
-  else if (input.continuity) startName = `frame-${i}.jpg`;
-  const image = startName ? { buffer: await store.getFile(job.id, startName), mimetype: mimeOf(startName) } : null;
+  let startName = scene.frame || null;
+  if (startsFromPhoto(job, i)) startName = job.styledImage || input.imageFile;
+  else if (!painted && i > 0) startName = `last-${i}.jpg`;
+  const image = startName ? await readPicture(pathOf(job, startName)) : null;
 
-  let clip;
+  let raw;
   if (config.mock) {
-    clip = await mockClip({ seconds: scene.duration, ...size });
+    raw = await mockClip({ seconds: scene.duration, ...size });
   } else if (config.engine === 'free') {
     const out = await generateClip({ prompt: scene.prompt, seconds: scene.duration, ...size, image, timeoutMs: STEP_TIMEOUT });
-    clip = out.buffer;
+    raw = out.buffer;
     scene.model = out.model;
   } else {
-    clip = await paidClip(job, scene, image, save);
-    if (!clip) return; // still rendering remotely: the next step keeps waiting for it
+    raw = await paidClip(job, scene, image, save);
+    if (!raw) return; // still rendering remotely: the next step keeps waiting for it
   }
 
-  if (input.continuity && i < plan.scenes.length - 1) {
-    await store.putFile(job.id, `frame-${i + 1}.jpg`, await lastFrame(clip), 'image/jpeg');
+  if (!painted && i < plan.scenes.length - 1) {
+    await store.putFile(job.id, `last-${i + 1}.jpg`, await lastFrame(raw), 'image/jpeg');
   }
-  await store.putFile(job.id, `scene-${i + 1}.mp4`, clip, 'video/mp4');
-  scene.file = `scene-${i + 1}.mp4`;
+  const { seconds } = estimateCost(plan.scenes, input.resolution);
+  const clip = await finishClip(raw, {
+    ...outputSize(input.resolution, input.aspect, seconds), audio: input.audio, seconds: scene.duration, totalSeconds: seconds,
+  });
+  const name = `scene-${i + 1}-t${scene.take || 1}.mp4`;
+  await store.putFile(job.id, name, clip, 'video/mp4');
+  scene.file = name;
   scene.status = 'done';
   log(job, `المشهد ${i + 1} جاهز`);
 }
@@ -240,14 +370,18 @@ async function paidClip(job, scene, image, save) {
   return null;
 }
 
-function mockPlan(input) {
+function mockPlan(input, saved) {
   const n = clamp(input.sceneCount || Math.ceil(input.totalSeconds / LIMITS.maxScene), 1, MAX_SCENES);
+  const cast = saved.length
+    ? saved.map((c) => ({ id: c.id, name: c.name, name_ar: c.name, look: c.look, ref: c.file }))
+    : [{ id: 'hero', name: 'Hero', name_ar: 'البطل', look: 'a small orange cat with a blue scarf' }];
   return {
     title_ar: 'خطة تجريبية',
     logline_ar: input.idea.slice(0, 120),
-    characters: '',
+    cast,
     scenes: Array.from({ length: n }, (_, i) => ({
       duration: clamp(Math.round(input.totalSeconds / n), LIMITS.minScene, LIMITS.maxScene),
+      cast: cast.map((c) => c.id), place: 'park', still: `Mock frame ${i + 1}`,
       prompt: `${getStyle(input.styleId).prompt}. Mock scene ${i + 1}: ${input.idea}`,
       caption_ar: `مشهد ${i + 1}`,
     })),

@@ -1,22 +1,23 @@
 import { chatJson } from './openrouter.js';
-import { config, LIMITS, MAX_SCENES } from './config.js';
+import { config, LIMITS, MAX_CAST, MAX_SCENES } from './config.js';
 import { getStyle } from './styles.js';
 
-const SYSTEM = `You are the director of an AI animation studio. The user gives an idea (often in Arabic, any dialect) and optionally a reference image. You turn it into a shot plan for a text-to-video model (${LIMITS.label}) that also generates sound.
+const SYSTEM = `You are the director of an AI animation studio. The user gives an idea (often in Arabic, any dialect) and optionally a reference image. You turn it into a shot plan. For every scene an image model first paints the opening frame, then a video model (${LIMITS.label}) animates it with sound.
 
 Rules:
-- Write every scene "prompt" in ENGLISH, 40-110 words, as one vivid paragraph: subject and action, setting, camera movement and framing, lighting, mood. One clear action per scene.
-- Start every prompt with the given STYLE text verbatim, so all scenes share one look.
-- Define the main characters once in "characters" (age, build, face, hair, clothes, colors) and repeat the SAME description inside every scene prompt where they appear, so they stay consistent.
-- If a reference image is given, scene 1 starts exactly from that image: describe what is in it and how it starts to move. Keep its subjects and composition.
-- If dialogue or narration fits, put spoken lines inside the prompt as: The character says in Arabic: "...". Keep lines short (about 2.5 words per second). Only add speech when the idea calls for it.
+- "cast": the recurring characters, at most ${MAX_CAST}. "look" is in ENGLISH, 25-45 words, only permanent looks: species or age and build, face, hair, exact clothes, exact colors. No actions, no mood. Minor characters stay out of the cast.
+- "scenes": exactly the requested number. Each scene lists in "cast" the ids of the characters visible in it, and in "place" a short id of its location; reuse the same place id whenever the story is in the same location.
+- "still": ENGLISH, 25-45 words: the opening frame as a photograph would show it: who is where, pose, setting details, framing, lighting.
+- "action": ENGLISH, 30-60 words: what moves during the scene, one clear action, plus one camera move and the sounds heard.
+- Refer to cast members by their English name everywhere. Never describe their looks again in "still" or "action", and never mention the style: both are added automatically.
+- Tell a real story: opening, development, turning point, ending. Vary the framing (wide, medium, close-up) between neighbouring scenes.
+- If dialogue or narration fits, put spoken lines inside "action" as: Layla says in Arabic: "...". Keep lines short (about 2 words per second). Only add speech when the idea calls for it.
 - Never use real celebrities, real brand logos, or named copyrighted characters; describe original characters instead.
-- Scene durations are whole seconds between ${LIMITS.minScene} and ${LIMITS.maxScene}, never longer. Durations must add up to the requested total (±1s).
-- Write exactly the requested number of scenes. Each one continues from the last frame of the one before.
+- Scene durations are whole seconds between ${LIMITS.minScene} and ${LIMITS.maxScene}, adding up to the requested total.
 - All Arabic text is in clear Modern Standard Arabic. "caption_ar" is a short Arabic summary of the scene for the user's UI.
 
 Return ONLY a JSON object:
-{"title_ar": string, "logline_ar": string, "characters": string, "scenes": [{"duration": int, "prompt": string, "caption_ar": string}]}`;
+{"title_ar": string, "logline_ar": string, "cast": [{"id": string, "name": string, "name_ar": string, "look": string}], "scenes": [{"duration": int, "cast": [string], "place": string, "still": string, "action": string, "caption_ar": string}]}`;
 
 /**
  * Turn an idea into a shot plan.
@@ -27,8 +28,9 @@ Return ONLY a JSON object:
  * @param {number} [o.sceneCount]  force a number of scenes
  * @param {string} [o.imageDataUrl] reference image the video starts from
  * @param {string} [o.aspect]
+ * @param {{id:string,name:string,look:string}[]} [o.saved] the user's saved characters to use
  */
-export async function planVideo({ idea, styleId, totalSeconds, sceneCount, imageDataUrl, aspect }) {
+export async function planVideo({ idea, styleId, totalSeconds, sceneCount, imageDataUrl, aspect, saved = [] }) {
   const style = getStyle(styleId);
   const total = clamp(Math.round(totalSeconds || 5), LIMITS.minScene, config.maxTotalSeconds);
   const fewest = Math.ceil(total / LIMITS.maxScene);
@@ -37,18 +39,23 @@ export async function planVideo({ idea, styleId, totalSeconds, sceneCount, image
 
   const brief = [
     `IDEA: ${idea || '(no text: animate the reference image in a natural, delightful way)'}`,
-    `STYLE: ${style.prompt}`,
+    `STYLE (for your information): ${style.prompt}`,
     `TOTAL DURATION: ${total} seconds`,
     `ASPECT RATIO: ${aspect || config.defaultAspect} (compose shots for it)`,
     `NUMBER OF SCENES: exactly ${count}`,
-    imageDataUrl ? 'A reference image is attached: scene 1 starts from it.' : 'No reference image.',
+    ...(saved.length ? [
+      'SAVED CHARACTERS: the story is about them. Put them in "cast" with exactly these ids, names and looks:',
+      ...saved.map((c) => `- id "${c.id}", name "${c.name}", look "${c.look || 'exactly as in the reference picture'}"`),
+    ] : []),
+    imageDataUrl
+      ? 'A reference image is attached. Scene 1 starts exactly from it: its "action" says how that picture starts to move. Its main subject is the first cast member, with the id "photo".'
+      : 'No reference image.',
   ].join('\n');
 
   const userContent = [{ type: 'text', text: brief }];
   if (imageDataUrl) userContent.push({ type: 'image_url', image_url: { url: imageDataUrl } });
-
   // For models without eyes: guessing what the picture shows would contradict it.
-  const blindBrief = `${brief}\nYou cannot see the image. Never invent or describe the looks of its subjects: call them "the character from the first frame" in every scene, and leave "characters" empty. Describe only the action, camera, light and new elements.`;
+  const blindBrief = `${brief}\nYou cannot see the image. Do not guess: set the look of "photo" to an empty string and never state its colors, clothes or features.`;
 
   const ask = async (model, signal) => {
     const send = (content) => chatJson({
@@ -61,7 +68,7 @@ export async function planVideo({ idea, styleId, totalSeconds, sceneCount, image
         if (imageDataUrl && !signal.aborted && /image/i.test(err.message)) return send(blindBrief);
         throw err;
       });
-      return { ...normalizePlan(plan, style), model };
+      return { ...normalizePlan(plan, { style, count, total, saved, hasImage: !!imageDataUrl }), model };
     } catch (err) {
       if (!signal.aborted) console.error(`director ${model}: ${err.message}`);
       throw err;
@@ -114,26 +121,72 @@ export async function firstAnswer(models, ask, { patienceMs = 20_000, limitMs = 
   });
 }
 
-export function normalizePlan(plan, style) {
+const text = (v) => String(v ?? '').trim();
+const sentence = (v) => text(v).replace(/[\s.]*$/, '.');
+
+/** Check the model's answer and build the final prompts, so every scene repeats the same looks. */
+export function normalizePlan(plan, { style, count = 1, total, saved = [], hasImage = false }) {
+  const byId = new Map(saved.map((c) => [c.id, c]));
+  const cast = (Array.isArray(plan?.cast) ? plan.cast : [])
+    .filter((c) => text(c?.id))
+    .map((c) => {
+      const own = byId.get(text(c.id));
+      return {
+        id: text(c.id),
+        name: own?.name || text(c.name) || text(c.id),
+        name_ar: own?.name || text(c.name_ar) || text(c.name),
+        look: own ? own.look : text(c.look).slice(0, 500),
+        ...(own && { ref: own.file }),
+      };
+    });
+  // Characters the user chose are in the video whatever the model did.
+  for (const c of saved) if (!cast.some((x) => x.id === c.id)) cast.unshift({ id: c.id, name: c.name, name_ar: c.name, look: c.look, ref: c.file });
+  if (hasImage && !cast.some((c) => c.id === 'photo')) cast.unshift({ id: 'photo', name: 'the main character', name_ar: 'شخصية الصورة', look: '' });
+  cast.sort((a, b) => (b.id === 'photo' || !!b.ref) - (a.id === 'photo' || !!a.ref));
+  cast.length = Math.min(cast.length, Math.max(MAX_CAST, saved.length + (hasImage ? 1 : 0)));
+
   const scenes = (Array.isArray(plan?.scenes) ? plan.scenes : [])
     .slice(0, MAX_SCENES)
-    .map((s) => ({
-      duration: clamp(Math.round(Number(s.duration) || LIMITS.maxScene), LIMITS.minScene, LIMITS.maxScene),
-      prompt: String(s.prompt || '').trim().replace(/^STYLE:\s*/i, ''),
-      caption_ar: String(s.caption_ar || '').trim(),
-    }))
-    .filter((s) => s.prompt);
+    .filter((s) => text(s?.action) || text(s?.prompt))
+    .map((s) => {
+      const here = cast.filter((c) => Array.isArray(s.cast) && s.cast.map(text).includes(c.id));
+      return {
+        duration: clamp(Math.round(Number(s.duration) || LIMITS.maxScene), LIMITS.minScene, LIMITS.maxScene),
+        cast: here.map((c) => c.id),
+        place: text(s.place).slice(0, 60),
+        still: text(s.still).slice(0, 1000),
+        prompt: [
+          sentence(style.prompt),
+          sentence(s.action || s.prompt),
+          ...here.filter((c) => c.look).map((c) => sentence(`${c.name}: ${c.look}`)),
+        ].join(' '),
+        caption_ar: text(s.caption_ar),
+      };
+    });
   if (!scenes.length) throw new Error('Director returned no scenes');
-  // Make sure the style text leads every prompt even if the model forgot it.
-  for (const s of scenes) {
-    if (!s.prompt.toLowerCase().startsWith(style.prompt.slice(0, 25).toLowerCase())) s.prompt = `${style.prompt}. ${s.prompt}`;
-  }
+  if (scenes.length < count * 0.7) throw new Error(`Director returned ${scenes.length} of ${count} scenes`);
+  if (total) fitDurations(scenes, total);
   return {
-    title_ar: String(plan.title_ar || 'فيديو أنميشن'),
-    logline_ar: String(plan.logline_ar || ''),
-    characters: String(plan.characters || ''),
+    title_ar: text(plan.title_ar) || 'فيديو أنميشن',
+    logline_ar: text(plan.logline_ar),
+    cast,
     scenes,
   };
+}
+
+/** Models add badly: stretch or shrink scenes, one second at a time, until the total is right. */
+function fitDurations(scenes, total) {
+  let diff = total - scenes.reduce((n, s) => n + s.duration, 0);
+  for (let moved = true; diff && moved;) {
+    moved = false;
+    for (const s of scenes) {
+      const next = s.duration + Math.sign(diff);
+      if (!diff || next < LIMITS.minScene || next > LIMITS.maxScene) continue;
+      s.duration = next;
+      diff = total - scenes.reduce((n, x) => n + x.duration, 0);
+      moved = true;
+    }
+  }
 }
 
 function clamp(n, lo, hi) {

@@ -24,8 +24,8 @@ export const ENGINES = {
     label: 'LTX-2.5',
     minScene: 2,
     maxScene: 5,
-    resolutions: ['standard'],
-    pricePerSecond: { standard: 0 },
+    resolutions: ['fast', 'high'],
+    pricePerSecond: { fast: 0, high: 0 },
   },
   openrouter: {
     label: 'HappyWan',
@@ -37,7 +37,8 @@ export const ENGINES = {
 };
 export const ASPECTS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'];
 export const LIMITS = ENGINES[engine];
-export const MAX_SCENES = 12;
+export const MAX_SCENES = 40;
+export const MAX_CAST = 3;
 
 const directors = list(env.DIRECTOR_MODELS);
 
@@ -59,7 +60,7 @@ export const config = {
   imageModel: env.IMAGE_MODEL || 'google/gemini-3.1-flash-image',
   defaultResolution: LIMITS.resolutions.includes(env.DEFAULT_RESOLUTION) ? env.DEFAULT_RESOLUTION : LIMITS.resolutions[0],
   defaultAspect: ASPECTS.includes(env.DEFAULT_ASPECT) ? env.DEFAULT_ASPECT : '9:16',
-  maxTotalSeconds: Number(env.MAX_TOTAL_SECONDS || 30),
+  maxTotalSeconds: Number(env.MAX_TOTAL_SECONDS || (engine === 'free' ? 180 : 30)),
   port: Number(env.PORT || 3000),
   appPassword: env.APP_PASSWORD || '',
   supabaseUrl: env.SUPABASE_URL || '',

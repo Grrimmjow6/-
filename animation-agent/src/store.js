@@ -45,6 +45,25 @@ function supabaseStore() {
     async listJobs(limit) {
       return ok(await (await connect()).from('jobs').select('data').order('created_at', { ascending: false }).limit(limit)).map((r) => r.data);
     },
+    async listByStatus(status, limit) {
+      return ok(await (await connect()).from('jobs').select('data').eq('status', status).order('updated_at').limit(limit)).map((r) => r.data);
+    },
+    async deleteJob(id) {
+      const bucket = (await connect()).storage.from(BUCKET);
+      const files = ok(await bucket.list(id, { limit: 1000 }));
+      if (files.length) ok(await bucket.remove(files.map((f) => `${id}/${f.name}`)));
+      ok(await (await connect()).from('jobs').delete().eq('id', id));
+    },
+    async listCharacters() {
+      return ok(await (await connect()).from('characters').select('id,name,look,file').order('created_at', { ascending: false }).limit(100));
+    },
+    async saveCharacter(character) {
+      ok(await (await connect()).from('characters').insert(character));
+    },
+    async deleteCharacter(id) {
+      const rows = ok(await (await connect()).from('characters').delete().eq('id', id).select('file'));
+      if (rows.length) ok(await (await connect()).storage.from(BUCKET).remove(rows.map((r) => r.file)));
+    },
     // One atomic UPDATE, so two function instances can never work on the same job.
     async claim(id, ms) {
       const now = new Date();
@@ -90,6 +109,16 @@ function localStore() {
       return null;
     }
   };
+  const localJobs = async () => {
+    const ids = await fs.readdir(path.join(config.dataDir, 'jobs')).catch(() => []);
+    return (await Promise.all(ids.map(readJob))).filter(Boolean).sort((a, b) => b.createdAt - a.createdAt);
+  };
+  const charactersFile = path.join(config.dataDir, 'characters.json');
+  const readCharacters = async () => JSON.parse(await fs.readFile(charactersFile, 'utf8').catch(() => '[]'));
+  const writeCharacters = async (all) => {
+    await fs.mkdir(config.dataDir, { recursive: true });
+    await fs.writeFile(charactersFile, JSON.stringify(all, null, 2));
+  };
   return {
     getJob: readJob,
     async saveJob(job) {
@@ -101,9 +130,16 @@ function localStore() {
       await fs.rename(tmp, file); // atomic: readers never see half a file
     },
     async listJobs(limit) {
-      const ids = await fs.readdir(path.join(config.dataDir, 'jobs')).catch(() => []);
-      const jobs = (await Promise.all(ids.map(readJob))).filter(Boolean);
-      return jobs.sort((a, b) => b.createdAt - a.createdAt).slice(0, limit);
+      return (await localJobs()).slice(0, limit);
+    },
+    listByStatus: async (status, limit) => (await localJobs()).filter((j) => j.status === status).slice(0, limit),
+    deleteJob: (id) => fs.rm(dir(id), { recursive: true, force: true }),
+    listCharacters: readCharacters,
+    saveCharacter: async (character) => writeCharacters([character, ...(await readCharacters())]),
+    async deleteCharacter(id) {
+      const all = await readCharacters();
+      await writeCharacters(all.filter((c) => c.id !== id));
+      for (const c of all) if (c.id === id) await fs.rm(path.join(config.dataDir, 'jobs', c.file), { force: true });
     },
     async claim(id, ms) {
       if ((locks.get(id) || 0) > Date.now()) return false;

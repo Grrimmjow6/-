@@ -34,25 +34,45 @@ export const lastFrame = (video) =>
     return fs.readFile(tmp('out.jpg'));
   });
 
-/** Join clips into one MP4, re-encoding so mismatched clips still join cleanly. */
-export const concatClips = (clips, { width, height, audio = true }) =>
+// Supabase's free plan takes files up to 50MB, so long videos get a lower bitrate.
+const MAX_FINAL_KBIT = 44 * 8192;
+
+/**
+ * Bring a raw clip to the exact format of the final video (size, frame rate, sound, bitrate).
+ * Every scene ends up identical, so joining even a long video is a plain copy.
+ */
+export const finishClip = (video, { width, height, audio, seconds, totalSeconds }) =>
   withTemp(async (tmp) => {
-    const files = clips.map((_, i) => tmp(`${i}.mp4`));
-    await Promise.all(clips.map((buf, i) => fs.writeFile(files[i], buf)));
-    const sound = audio && (await Promise.all(files.map(hasAudio))).every(Boolean);
-    const filters = files.flatMap((_, i) => [
-      `[${i}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=24,format=yuv420p[v${i}]`,
-      ...(sound ? [`[${i}:a]aresample=48000,aformat=channel_layouts=stereo[a${i}]`] : []),
-    ]);
-    const labels = files.map((_, i) => `[v${i}]${sound ? `[a${i}]` : ''}`).join('');
-    filters.push(`${labels}concat=n=${files.length}:v=1:a=${sound ? 1 : 0}[v]${sound ? '[a]' : ''}`);
+    await fs.writeFile(tmp('in.mp4'), video);
+    const sound = audio && (await hasAudio(tmp('in.mp4')));
+    const kbit = Math.min(6000, Math.floor(MAX_FINAL_KBIT / Math.max(totalSeconds, 1)) - 170);
     await ffmpeg([
-      ...files.flatMap((f) => ['-i', f]),
-      '-filter_complex', filters.join(';'), '-map', '[v]',
-      ...(sound ? ['-map', '[a]', '-c:a', 'aac', '-b:a', '160k'] : []),
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-movflags', '+faststart', tmp('out.mp4'),
+      '-i', tmp('in.mp4'),
+      ...(sound ? [] : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']),
+      '-vf', `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos,crop=${width}:${height},setsar=1,fps=24,unsharp=5:5:0.4,tpad=stop_mode=clone:stop_duration=1,format=yuv420p`,
+      // Tiny fades hide the click where two scenes meet.
+      '-af', `aresample=48000,aformat=channel_layouts=stereo,apad,afade=t=in:d=0.04,afade=t=out:st=${seconds - 0.06}:d=0.06`,
+      '-map', '0:v', '-map', sound ? '0:a' : '1:a', '-t', String(seconds),
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-maxrate', `${kbit}k`, '-bufsize', `${kbit * 2}k`,
+      '-video_track_timescale', '12288', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', tmp('out.mp4'),
     ]);
     return fs.readFile(tmp('out.mp4'));
+  });
+
+/** Join finished clips without re-encoding. */
+export const joinClips = (clips) =>
+  withTemp(async (tmp) => {
+    await Promise.all(clips.map((buf, i) => fs.writeFile(tmp(`${i}.mp4`), buf)));
+    await fs.writeFile(tmp('list.txt'), clips.map((_, i) => `file '${tmp(`${i}.mp4`)}'`).join('\n'));
+    await ffmpeg(['-f', 'concat', '-safe', '0', '-i', tmp('list.txt'), '-c', 'copy', '-movflags', '+faststart', tmp('out.mp4')]);
+    return fs.readFile(tmp('out.mp4'));
+  });
+
+/** Placeholder picture for MOCK mode. */
+export const mockImage = ({ width, height }) =>
+  withTemp(async (tmp) => {
+    await ffmpeg(['-f', 'lavfi', '-i', `testsrc2=size=${width}x${height}:rate=1`, '-frames:v', '1', tmp('out.jpg')]);
+    return fs.readFile(tmp('out.jpg'));
   });
 
 /** Placeholder clip for MOCK mode, so the whole flow can be tested offline. */
@@ -66,20 +86,36 @@ export const mockClip = ({ seconds, width, height }) =>
     return fs.readFile(tmp('out.mp4'));
   });
 
-// The free models need sides that are multiples of 64 and at least 512. Small sizes also
-// use less of the daily GPU quota.
+// The free video model needs sides that are multiples of 64, from 512 to 1536.
+// "fast" uses much less of the daily GPU quota than "high".
 const FREE_SIZE = {
-  '9:16': [576, 1024], '16:9': [1024, 576], '1:1': [640, 640], '3:4': [576, 768], '4:3': [768, 576], '21:9': [1216, 512],
+  fast: { '9:16': [576, 1024], '16:9': [1024, 576], '1:1': [640, 640], '3:4': [576, 768], '4:3': [768, 576], '21:9': [1216, 512] },
+  high: { '9:16': [832, 1472], '16:9': [1472, 832], '1:1': [1024, 1024], '3:4': [960, 1280], '4:3': [1280, 960], '21:9': [1536, 640] },
 };
 const SHORT_SIDE = { '480p': 480, '720p': 720, '1080p': 1080 };
-
-export function frameSize(resolution, aspect) {
-  if (config.engine === 'free') {
-    const [width, height] = FREE_SIZE[aspect] || FREE_SIZE['9:16'];
-    return { width, height };
-  }
-  const short = SHORT_SIDE[resolution] || 720;
+const even = (n) => Math.round(n / 2) * 2;
+const withShortSide = (aspect, short) => {
   const [a, b] = aspect.split(':').map(Number);
-  const even = (n) => Math.round(n / 2) * 2;
   return a >= b ? { width: even((short * a) / b), height: short } : { width: short, height: even((short * b) / a) };
+};
+
+/** The size a clip is generated at. */
+export function frameSize(resolution, aspect) {
+  if (config.engine !== 'free') return withShortSide(aspect, SHORT_SIDE[resolution] || 720);
+  const sizes = FREE_SIZE[resolution] || FREE_SIZE.fast;
+  const [width, height] = sizes[aspect] || sizes['9:16'];
+  return { width, height };
+}
+
+/** The size of pictures (character sheets, opening frames): the image model stops at 1024. */
+export function pictureSize(aspect) {
+  const [a, b] = aspect.split(':').map(Number);
+  const side = (n) => Math.round((1024 * n) / Math.max(a, b) / 16) * 16;
+  return { width: side(a), height: side(b) };
+}
+
+/** The size of the finished video. */
+export function outputSize(resolution, aspect, totalSeconds) {
+  if (config.engine !== 'free') return withShortSide(aspect, SHORT_SIDE[resolution] || 720);
+  return withShortSide(aspect, totalSeconds <= 90 ? 1080 : 720);
 }

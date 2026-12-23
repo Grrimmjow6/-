@@ -86,3 +86,27 @@ button, .button {
 .toast { position: fixed; bottom: 20px; inset-inline: 20px; margin: auto; max-width: 480px; background: #3a1616; border: 1px solid #7a2a2a; padding: 12px 16px; border-radius: 10px; }
 @media (max-width: 600px) { .row { grid-template-columns: 1fr; } }
 .note { background: #2a1a14; border: 1px solid var(--accent); border-radius: 10px; padding: 10px 14px; }
+
+.hint { margin: 6px 0 0; font-size: .85rem; }
+.cast { display: flex; flex-wrap: wrap; gap: 10px; }
+.char { position: relative; width: 92px; padding: 6px; text-align: center; background: #0f1218; border: 1.5px solid var(--line); border-radius: 12px; font-size: .85rem; }
+.char[role=button] { cursor: pointer; }
+.char.on { border-color: var(--accent); background: #2a1a14; }
+.char img { width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: 8px; display: block; }
+.char span { display: block; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.char .x { position: absolute; top: 0; inset-inline-end: 0; width: 32px; height: 32px; padding: 0; border-radius: 10px; background: #000a; color: #fff; }
+.char .keep { padding: 4px 6px; font-size: .8rem; margin-top: 4px; width: 100%; }
+.char.add { display: grid; place-content: center; min-height: 92px; color: var(--muted); border-style: dashed; }
+.char.add b { font-size: 1.5rem; }
+.newChar { display: grid; gap: 8px; margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.planCast p { margin: 0 0 8px; font-size: .88rem; color: var(--muted); }
+.planCast b { color: var(--text); }
+.planCast [dir=ltr] { display: block; text-align: left; }
+.bar { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; margin-bottom: 14px; }
+.bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .6s; }
+.prog .side { margin-inline-start: auto; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.prog .side video, .prog .side img { width: 72px; border-radius: 6px; margin: 0; display: block; cursor: pointer; }
+.redo { padding: 6px 10px; font-size: .85rem; white-space: nowrap; }
+.redoBox { padding: 12px; border: 1px solid var(--accent); border-radius: 12px; margin: 8px 0; }
+.redoBox p { margin: 0 0 8px; }
+.redoBox textarea { text-align: left; font-size: .88rem; }

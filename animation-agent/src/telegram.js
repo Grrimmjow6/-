@@ -3,7 +3,7 @@ import { Bot, InlineKeyboard, InputFile, webhookCallback } from 'grammy';
 import { waitUntil } from '@vercel/functions';
 import { config, LIMITS } from './config.js';
 import { STYLES, getStyle } from './styles.js';
-import { createPlan, startProduction } from './pipeline.js';
+import { createPlan, startProduction, STARTABLE } from './pipeline.js';
 import { store } from './store.js';
 import { kick } from './runner.js';
 
@@ -41,7 +41,7 @@ export async function notifyTelegram(job) {
     const video = new InputFile(await store.getFile(job.id, job.output), 'animation.mp4');
     await bot.api.sendVideo(chatId, video, { caption: `🎬 ${job.plan.title_ar}`, supports_streaming: true });
     await bot.api.deleteMessage(chatId, messageId).catch(() => {});
-  } else if (job.status === 'failed') {
+  } else if (job.status === 'failed' || job.status === 'waiting') {
     const kb = new InlineKeyboard().text('▶️ متابعة', `go:${job.id}`);
     await bot.api.editMessageText(chatId, messageId, `⏸ توقف الإنتاج: ${job.error}`, { reply_markup: kb });
   } else {
@@ -95,7 +95,7 @@ if (bot) {
     const s = await store.getSession(ctx.chat.id);
     await store.saveSession(ctx.chat.id, { ...s, aspect: ctx.match[1] });
     const kb = new InlineKeyboard();
-    [5, 10, 15, 30].filter((n) => n <= config.maxTotalSeconds).forEach((n) => kb.text(`${n} ث`, `len:${n}`));
+    [5, 10, 15, 30, 60].filter((n) => n <= config.maxTotalSeconds).forEach((n) => kb.text(`${n} ث`, `len:${n}`));
     await ctx.editMessageText('كم مدة الفيديو؟', { reply_markup: kb });
   });
 
@@ -120,7 +120,7 @@ if (bot) {
   bot.callbackQuery(/^go:([a-f0-9]{8})$/, async (ctx) => {
     const job = await store.getJob(ctx.match[1]);
     if (job?.owner !== String(ctx.chat.id)) return ctx.answerCallbackQuery('الطلب غير موجود');
-    if (!['planned', 'failed'].includes(job.status)) return ctx.answerCallbackQuery('هذا الطلب بدأ أو انتهى');
+    if (!STARTABLE.includes(job.status)) return ctx.answerCallbackQuery('هذا الطلب بدأ أو انتهى');
     await ctx.answerCallbackQuery('بدأ الإنتاج 🎬');
     await ctx.editMessageReplyMarkup();
     const msg = await ctx.reply('⏳ بدأ الإنتاج… سأرسل لك الفيديو فور جاهزيته.');

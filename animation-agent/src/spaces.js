@@ -22,6 +22,10 @@ const VIDEO_SPACES = [
 ];
 const IMAGE_SPACE = { name: 'FLUX.2 klein', origin: 'https://black-forest-labs-flux-2-klein-4b.hf.space', endpoint: 'infer' };
 
+const QUOTA_MESSAGE = () => (config.hfToken
+  ? 'انتهت حصة اليوم المجانية. المشاهد الجاهزة محفوظة، وسيكمل الإنتاج تلقائياً عند تجدد الحصة.'
+  : 'النماذج المجانية تحتاج HF_TOKEN (مجاني من huggingface.co/settings/tokens).');
+
 const auth = () => (config.hfToken ? { Authorization: `Bearer ${config.hfToken}` } : {});
 
 /** Parse the end of a Gradio /call stream: returns its data, or throws the Space's error. */
@@ -89,23 +93,24 @@ export async function generateClip({ prompt, seconds, width, height, image, time
     }
   }
   if (errors.some((e) => e instanceof QuotaError)) {
-    throw new QuotaError(
-      config.hfToken
-        ? 'انتهت حصة اليوم المجانية من Hugging Face. تتجدد بعد 24 ساعة من أول استخدام، والمشاهد الجاهزة محفوظة.'
-        : 'النماذج المجانية تحتاج HF_TOKEN (مجاني من huggingface.co/settings/tokens).',
-    );
+    throw new QuotaError(QUOTA_MESSAGE());
   }
   throw new Error(errors.map((e, i) => `${VIDEO_SPACES[i].name}: ${e.message}`).join(' | '));
 }
 
-/** Redraw a photo in another style. */
-export async function restyleImage({ prompt, image, width, height, timeoutMs }) {
+/** One picture from a text, optionally guided by reference pictures (characters, places, a photo). */
+export async function generatePicture({ prompt, references = [], width, height, timeoutMs }) {
   const signal = AbortSignal.timeout(timeoutMs);
-  const file = await upload(IMAGE_SPACE, image.buffer, image.mimetype, signal);
-  const out = await call(
-    IMAGE_SPACE,
-    [prompt, [{ image: file, caption: null }], 'Distilled (4 steps)', 0, true, width, height, 4, 1, false],
-    signal,
-  );
-  return fetchOutput(IMAGE_SPACE, out[0], signal);
+  const files = await Promise.all(references.map((r) => upload(IMAGE_SPACE, r.buffer, r.mimetype, signal)));
+  try {
+    const out = await call(
+      IMAGE_SPACE,
+      [prompt, files.map((image) => ({ image, caption: null })), 'Distilled (4 steps)', 0, true, width, height, 4, 1, false],
+      signal,
+    );
+    return await fetchOutput(IMAGE_SPACE, out[0], signal);
+  } catch (err) {
+    if (err instanceof QuotaError) throw new QuotaError(QUOTA_MESSAGE());
+    throw err;
+  }
 }
