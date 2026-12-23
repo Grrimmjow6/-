@@ -94,7 +94,7 @@ async function init() {
 function updateCostHint() {
   const len = Number($('len').value);
   const price = state.cfg.pricePerSecond[state.resolution] ?? 0;
-  $('lenOut').textContent = clock(len);
+  $('lenOut').textContent = clock(len) + (len > 30 ? ' (قد يكتمل على أكثر من يوم)' : '');
   $('planBtn').textContent = price ? `✍️ اكتب السيناريو  ·  الفيديو تقريباً $${(len * price).toFixed(2)}` : '✍️ اكتب السيناريو';
 }
 

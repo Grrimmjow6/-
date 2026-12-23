@@ -8,7 +8,7 @@ Rules:
 - "cast": the recurring characters, at most ${MAX_CAST}. "look" is in ENGLISH, 25-45 words, only permanent looks that stay true in every scene (no injuries, bandages or held objects): species or age and build, face, hair, exact clothes, exact colors. No actions, no mood. Minor characters stay out of the cast.
 - "scenes": exactly the requested number. Each scene lists in "cast" the ids of the characters visible in it, and in "place" a short id of its location; reuse the same place id whenever the story is in the same location.
 - "still": ENGLISH, 25-45 words: the opening frame as a photograph would show it: who is where, pose, setting details, framing, lighting.
-- "action": ENGLISH, 30-60 words: what moves during the scene, one clear action, plus one camera move and the sounds heard.
+- "action": ENGLISH, 30-70 words: what moves during the scene, plus one camera move and the sounds heard. Up to 5 seconds: one clear action. Longer: two or three small connected actions in order, so the scene never stands still.
 - Refer to cast members by their English name everywhere. Never describe their looks again in "still" or "action", and never mention the style: both are added automatically.
 - Tell a real story: opening, development, turning point, ending. Vary the framing (wide, medium, close-up) between neighbouring scenes.
 - If dialogue or narration fits, put spoken lines inside "action" as: Layla says in Arabic: "...". Keep lines short (about 2 words per second). Only add speech when the idea calls for it.

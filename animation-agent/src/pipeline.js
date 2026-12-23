@@ -12,6 +12,7 @@ import { store } from './store.js';
 const STEP_TIMEOUT = 215_000;
 const RUN_BUDGET = 50_000; // start another step only this early in an invocation
 const LEASE = 310_000;
+const SHORT_SCENE = 5; // every free video model can make this length
 
 /** A job in one of these can be started (again). "waiting" = the free quota ran out. */
 export const STARTABLE = ['planned', 'failed', 'waiting'];
@@ -346,6 +347,11 @@ async function renderScene(job, i, painted, save) {
   } else if (config.engine === 'free') {
     const make = () => generateClip({ prompt: scene.prompt, seconds: scene.duration, ...size, image, timeoutMs: STEP_TIMEOUT });
     const out = await make().catch((err) => {
+      if (!(err instanceof QuotaError) && scene.duration > SHORT_SCENE) {
+        log(job, `تعذّر المشهد ${i + 1} بطول ${scene.duration} ثوانٍ، سيُنتج بطول ${SHORT_SCENE}`);
+        scene.duration = SHORT_SCENE;
+        return make();
+      }
       if (!(err instanceof QuotaError) || input.resolution !== 'high') throw err;
       log(job, `الحصة المتبقية لا تكفي للجودة العالية، سيُنتج المشهد ${i + 1} بالجودة السريعة`);
       size = frameSize('fast', input.aspect);

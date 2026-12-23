@@ -12,7 +12,7 @@ const { createServer } = await import('../src/server.js');
 const { config } = await import('../src/config.js');
 
 test('a job runs in resumable steps and finished scenes are not redone', async () => {
-  const { id } = await createPlan({ idea: 'قطة', totalSeconds: 10 });
+  const { id } = await createPlan({ idea: 'قطة', totalSeconds: 10, sceneCount: 2 });
   await startProduction(id);
   // One step per invocation, as on Vercel: character, then frame and clip of each scene, then join.
   let job;
@@ -37,7 +37,7 @@ test('a job runs in resumable steps and finished scenes are not redone', async (
 });
 
 test('flow mode chains scenes on the last frame', async () => {
-  const { id } = await createPlan({ idea: 'x', totalSeconds: 10, mode: 'flow' });
+  const { id } = await createPlan({ idea: 'x', totalSeconds: 10, sceneCount: 2, mode: 'flow' });
   await startProduction(id);
   const job = await runJob(id, { budget: Infinity });
   assert.equal(job.status, 'done');
@@ -78,7 +78,7 @@ test('only one worker holds a job, and a started job cannot start twice', async 
 });
 
 test('failed jobs keep finished scenes and can resume', async () => {
-  const { id } = await createPlan({ idea: 'x', totalSeconds: 10 });
+  const { id } = await createPlan({ idea: 'x', totalSeconds: 10, sceneCount: 2 });
   await startProduction(id);
   await runJob(id, { budget: 0 });
   const job = await store.getJob(id);

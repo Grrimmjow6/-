@@ -16,6 +16,7 @@ const VIDEO_SPACES = [
     name: 'LTX-2.5',
     origin: 'https://lightricks-ltx-2-5.hf.space',
     endpoint: 'run',
+    maxSeconds: 5,
     // prompt, image, height, width, seconds, seed, decoder, auto length, random seed, enhance prompt
     args: (o, image) => [o.prompt, image, o.height, o.width, o.seconds, 42, 'conv', false, true, false],
   },
@@ -23,6 +24,7 @@ const VIDEO_SPACES = [
     name: 'LTX-2.3',
     origin: 'https://lightricks-ltx-2-3.hf.space',
     endpoint: 'generate_video',
+    maxSeconds: 10,
     // image, prompt, seconds, enhance prompt, seed, random seed, height, width
     args: (o, image) => [image, o.prompt, o.seconds, false, 42, true, o.height, o.width],
   },
@@ -102,12 +104,16 @@ async function fetchOutput(space, output, signal) {
   return { buffer: Buffer.from(await res.arrayBuffer()), contentType: (res.headers.get('content-type') || '').split(';')[0] };
 }
 
-/** One clip, text→video or image→video. Tries each Space in turn. */
+/**
+ * One clip, text→video or image→video. Tries each Space that can make this length, twice.
+ * The free quota also limits the number of runs a day, so long clips give the most video.
+ */
 export async function generateClip({ prompt, seconds, width, height, image, timeoutMs }) {
   const signal = AbortSignal.timeout(timeoutMs);
   const errors = [];
-  for (const space of [...VIDEO_SPACES, ...VIDEO_SPACES]) {
-    if (errors.length === VIDEO_SPACES.length) {
+  const spaces = VIDEO_SPACES.filter((s) => seconds <= s.maxSeconds);
+  for (const space of [...spaces, ...spaces]) {
+    if (errors.length === spaces.length) {
       if (errors.some((e) => e instanceof QuotaError)) break;
       await new Promise((r) => setTimeout(r, 4000));
     }
@@ -123,7 +129,7 @@ export async function generateClip({ prompt, seconds, width, height, image, time
   }
   const quota = errors.filter((e) => e instanceof QuotaError);
   if (quota.length) throw quotaStop(Math.min(...quota.map((e) => e.retryAt || Infinity).filter(Number.isFinite)), quota.map((e) => e.message).join(' | '));
-  throw new Error(errors.slice(-VIDEO_SPACES.length).map((e, i) => `${VIDEO_SPACES[i].name}: ${e.message}`).join(' | '));
+  throw new Error(errors.slice(-spaces.length).map((e, i) => `${spaces[i].name}: ${e.message}`).join(' | '));
 }
 
 /** Free Spaces fail now and then for no reason: give them a few chances, except when quota is gone. */

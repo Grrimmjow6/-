@@ -23,7 +23,7 @@ export const ENGINES = {
   free: {
     label: 'LTX-2.5',
     minScene: 2,
-    maxScene: 5,
+    maxScene: 10,
     resolutions: ['fast', 'high'],
     pricePerSecond: { fast: 0, high: 0 },
   },
