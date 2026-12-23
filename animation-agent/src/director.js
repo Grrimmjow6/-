@@ -11,7 +11,7 @@ Rules:
 - "action": ENGLISH, 30-70 words: what moves during the scene, plus one camera move and the sounds heard. Up to 5 seconds: one clear action. Longer: two or three small connected actions in order, so the scene never stands still.
 - Refer to cast members by their English name everywhere. Never describe their looks again in "still" or "action", and never mention the style: both are added automatically.
 - Tell a real story: opening, development, turning point, ending. Vary the framing (wide, medium, close-up) between neighbouring scenes.
-- If dialogue or narration fits, put spoken lines inside "action" as: Layla says in Arabic: "...". Keep lines short (about 2 words per second). Only add speech when the idea calls for it.
+- If dialogue or narration fits, put spoken lines inside "action" as: <cast name> says in Arabic: "...". Only cast members of this story speak. Keep lines short (about 2 words per second). Only add speech when the idea calls for it.
 - Everything is family friendly. Children are always fully dressed, shown in everyday poses (standing, sitting, walking, playing), in neutral framing; never lying down, never described with words like "intimate".
 - In "still" and "action" use only a character's cast name, never a second word for it (not "the bird" next to "Falcon").
 - Never use real celebrities, real brand logos, or named copyrighted characters; describe original characters instead.
