@@ -272,9 +272,16 @@ async function paintNext(job, painted, save) {
     `A single full-frame film still, not a collage: ${scene.still || `the opening frame of this shot: ${scene.prompt}`}`,
     ...cast.map((c, n) => `${c.name} is the character in image ${n + 1}${c.look ? ` (${c.look})` : ''}. Keep the same face, hair, clothes, colors and proportions as in image ${n + 1}, but take the pose, size and background from the description.`),
     ...(placeFrame ? [`Image ${cast.length + 1} shows the same location earlier in the film: keep its scenery, colors and light, but use the new framing and poses described here.`] : []),
-    'Each character appears only once. No text, no watermark, no borders.',
+    cast.length ? `There are exactly ${cast.length} main characters in the whole picture: ${cast.map((c) => c.name).join(' and ')}. Any other word for them in the description means the same one. Never draw a character twice.` : '',
+    'No text, no watermark, no borders.',
   ].join(' ');
-  scene.frame = await paint(job, `frame-${i + 1}-t${scene.take || 1}`, { prompt, references, ...pictureSize(input.aspect) });
+  try {
+    scene.frame = await paint(job, `frame-${i + 1}-t${scene.take || 1}`, { prompt, references, ...pictureSize(input.aspect) });
+  } catch (err) {
+    if (err instanceof QuotaError) throw err;
+    // The image model gives no reason when its content filter says no.
+    throw new Error(`لم يقبل نموذج الرسم المشهد ${i + 1}: قد يكون مزدحماً، أو أن وصف المشهد لا يناسب فلتر المحتوى. اضغط «متابعة»، وإن تكرر الرفض فاضغط «إعادة» بجانب المشهد وعدّل وصفه.`);
+  }
   return true;
 }
 

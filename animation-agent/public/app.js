@@ -323,7 +323,7 @@ function renderProgress(job) {
 
   $('progress').innerHTML = scenes
     .map((s, i) => `<div class="prog">${icon(s)} <div>مشهد ${i + 1}<br /><span class="muted">${esc(s.caption_ar)}</span></div>
-      <div class="side">${!busy && job.editable && job.status !== 'planned' && (s.status === 'done' || s.frameUrl) ? `<button type="button" class="ghost redo" data-i="${i}">🔄 إعادة</button>` : ''}
+      <div class="side">${!busy && job.editable && job.status !== 'planned' && (s.status === 'done' || s.frameUrl || job.status === 'failed') ? `<button type="button" class="ghost redo" data-i="${i}">🔄 إعادة</button>` : ''}
       ${s.videoUrl ? `<video src="${esc(s.videoUrl)}" ${s.frameUrl ? `poster="${esc(s.frameUrl)}"` : ''} preload="metadata" muted loop playsinline></video>`
         : s.frameUrl ? `<img src="${esc(s.frameUrl)}" alt="" />` : ''}</div></div>`)
     .join('');

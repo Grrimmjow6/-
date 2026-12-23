@@ -12,6 +12,8 @@ Rules:
 - Refer to cast members by their English name everywhere. Never describe their looks again in "still" or "action", and never mention the style: both are added automatically.
 - Tell a real story: opening, development, turning point, ending. Vary the framing (wide, medium, close-up) between neighbouring scenes.
 - If dialogue or narration fits, put spoken lines inside "action" as: Layla says in Arabic: "...". Keep lines short (about 2 words per second). Only add speech when the idea calls for it.
+- Everything is family friendly. Children are always fully dressed, shown in everyday poses (standing, sitting, walking, playing), in neutral framing; never lying down, never described with words like "intimate".
+- In "still" and "action" use only a character's cast name, never a second word for it (not "the bird" next to "Falcon").
 - Never use real celebrities, real brand logos, or named copyrighted characters; describe original characters instead.
 - Scene durations are whole seconds between ${LIMITS.minScene} and ${LIMITS.maxScene}, adding up to the requested total.
 - All Arabic text is in clear Modern Standard Arabic. "caption_ar" is a short Arabic summary of the scene for the user's UI.
