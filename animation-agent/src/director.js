@@ -47,30 +47,68 @@ export async function planVideo({ idea, styleId, totalSeconds, sceneCount, image
   const userContent = [{ type: 'text', text: brief }];
   if (imageDataUrl) userContent.push({ type: 'image_url', image_url: { url: imageDataUrl } });
 
-  // Free models are often busy, so go down the list until one returns a usable plan.
-  const deadline = Date.now() + 240_000;
-  let lastError;
-  for (const model of config.directorModels) {
-    if (Date.now() > deadline - 30_000) break;
-    for (const withImage of imageDataUrl ? [true, false] : [false]) {
-      try {
-        const plan = await chatJson({
-          model,
-          messages: [
-            { role: 'system', content: SYSTEM },
-            { role: 'user', content: withImage ? userContent : brief },
-          ],
-        });
-        return { ...normalizePlan(plan, style), model };
-      } catch (err) {
-        lastError = err;
-        console.error(`director ${model}: ${err.message}`);
+  const ask = async (model, signal) => {
+    const send = (content) => chatJson({
+      model, signal,
+      messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content }],
+    });
+    try {
+      const plan = await send(userContent).catch((err) => {
         // Retry without the picture only when this model cannot read pictures.
-        if (!/image/i.test(err.message)) break;
-      }
+        if (imageDataUrl && !signal.aborted && /image/i.test(err.message)) return send(brief);
+        throw err;
+      });
+      return { ...normalizePlan(plan, style), model };
+    } catch (err) {
+      if (!signal.aborted) console.error(`director ${model}: ${err.message}`);
+      throw err;
     }
+  };
+  try {
+    return await firstAnswer(config.directorModels, ask);
+  } catch (err) {
+    throw new Error(`نماذج كتابة السيناريو مزدحمة الآن، حاول بعد دقيقة. (${err.message.slice(0, 160)})`);
   }
-  throw new Error(`نماذج كتابة السيناريو مزدحمة الآن، حاول بعد دقيقة. (${lastError?.message.slice(0, 160)})`);
+}
+
+/**
+ * Free models are often busy or slow. Try them in order, moving on when one fails or has
+ * been silent for `patienceMs`; the first usable answer wins and the others are cancelled.
+ */
+export async function firstAnswer(models, ask, { patienceMs = 20_000, limitMs = 200_000 } = {}) {
+  const abort = new AbortController();
+  return new Promise((resolve, reject) => {
+    let next = 0;
+    let running = 0;
+    let lastError = new Error('no model');
+    let patience;
+    const finish = (fn, value) => {
+      clearTimeout(patience);
+      clearTimeout(limit);
+      abort.abort();
+      fn(value);
+    };
+    const limit = setTimeout(() => finish(reject, new Error('timeout')), limitMs);
+    const start = () => {
+      clearTimeout(patience);
+      if (abort.signal.aborted) return;
+      if (next >= models.length) {
+        if (!running) finish(reject, lastError);
+        return;
+      }
+      running++;
+      patience = setTimeout(start, patienceMs);
+      ask(models[next++], abort.signal).then(
+        (answer) => finish(resolve, answer),
+        (err) => {
+          running--;
+          lastError = err;
+          start();
+        },
+      );
+    };
+    start();
+  });
 }
 
 export function normalizePlan(plan, style) {

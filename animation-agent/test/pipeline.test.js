@@ -60,3 +60,16 @@ test('the API needs the password, and job files are not exposed', async (t) => {
   assert.equal((await fetch(`${url}/media/..%2f..%2f.env`)).status, 404);
   assert.equal((await fetch(`${url}/api/telegram`, { method: 'POST' })).status, 404);
 });
+
+test('director moves past busy and silent models and cancels the losers', async () => {
+  const { firstAnswer } = await import('../src/director.js');
+  let cancelled = false;
+  const ask = (model, signal) => {
+    if (model === 'busy') return Promise.reject(new Error('429'));
+    if (model === 'fast') return Promise.resolve('plan');
+    return new Promise((_, no) => signal.addEventListener('abort', () => { cancelled = true; no(new Error('aborted')); }));
+  };
+  assert.equal(await firstAnswer(['busy', 'silent', 'fast'], ask, { patienceMs: 20 }), 'plan');
+  assert.equal(cancelled, true);
+  await assert.rejects(firstAnswer(['busy', 'busy'], ask), /429/);
+});
