@@ -164,6 +164,7 @@ export async function runJob(id, { onUpdate = async () => {}, budget = RUN_BUDGE
       } catch (err) {
         job.status = err instanceof QuotaError && config.hfToken ? 'waiting' : 'failed';
         job.error = err.message;
+        job.errorDetail = err.detail || job.clipsPaused?.detail || null;
         job.retryAt = err.retryAt || null;
         job.clipsPaused = null;
         job.plan.scenes.forEach((s) => s.status === 'generating' && (s.status = 'pending'));
@@ -232,7 +233,7 @@ async function step(job, save) {
     } catch (err) {
       if (!(err instanceof QuotaError)) throw err;
       plan.scenes[i].status = 'pending';
-      job.clipsPaused = { message: err.message, retryAt: err.retryAt };
+      job.clipsPaused = { message: err.message, retryAt: err.retryAt, detail: err.detail };
       return;
     }
   }

@@ -4,8 +4,9 @@ import { config } from './config.js';
 
 export class QuotaError extends Error {
   /** @param {number|null} retryAt when there should be enough quota again, if the service said so */
-  constructor(message, retryAt = null) {
+  constructor(message, retryAt = null, detail = '') {
     super(message);
+    this.detail = detail; // the service's own words, for debugging
     this.retryAt = retryAt;
   }
 }
@@ -29,12 +30,12 @@ const VIDEO_SPACES = [
 const IMAGE_SPACE = { name: 'FLUX.2 klein', origin: 'https://black-forest-labs-flux-2-klein-4b.hf.space', endpoint: 'infer' };
 
 /** The user-facing version of a quota error. */
-function quotaStop(soonest) {
+function quotaStop(soonest, detail) {
   const retryAt = Number.isFinite(soonest) && soonest ? soonest : null;
   if (!config.hfToken) return new QuotaError('النماذج المجانية تحتاج HF_TOKEN (مجاني من huggingface.co/settings/tokens).');
   const hours = retryAt && (retryAt - Date.now()) / 3600_000;
   const when = !hours ? 'عند تجدد الحصة' : hours < 1 ? 'خلال ساعة تقريباً' : `بعد ${Math.ceil(hours)} ساعة تقريباً`;
-  return new QuotaError(`انتهت حصة اليوم المجانية. كل ما أُنجز محفوظ، وسيكمل الإنتاج تلقائياً ${when}.`, retryAt);
+  return new QuotaError(`انتهت حصة اليوم المجانية. كل ما أُنجز محفوظ، وسيكمل الإنتاج تلقائياً ${when}.`, retryAt, detail);
 }
 
 const auth = () => (config.hfToken ? { Authorization: `Bearer ${config.hfToken}` } : {});
@@ -121,7 +122,7 @@ export async function generateClip({ prompt, seconds, width, height, image, time
     }
   }
   const quota = errors.filter((e) => e instanceof QuotaError);
-  if (quota.length) throw quotaStop(Math.min(...quota.map((e) => e.retryAt || Infinity).filter(Number.isFinite)));
+  if (quota.length) throw quotaStop(Math.min(...quota.map((e) => e.retryAt || Infinity).filter(Number.isFinite)), quota.map((e) => e.message).join(' | '));
   throw new Error(errors.slice(-VIDEO_SPACES.length).map((e, i) => `${VIDEO_SPACES[i].name}: ${e.message}`).join(' | '));
 }
 
@@ -153,7 +154,7 @@ export async function generatePicture({ prompt, references = [], width, height, 
       return fetchOutput(IMAGE_SPACE, out[0], signal);
     });
   } catch (err) {
-    if (err instanceof QuotaError) throw quotaStop(err.retryAt);
+    if (err instanceof QuotaError) throw quotaStop(err.retryAt, err.message);
     throw err;
   }
 }
