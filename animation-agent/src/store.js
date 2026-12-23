@@ -8,33 +8,47 @@ const BUCKET = 'media';
 const LINK_SECONDS = 24 * 60 * 60;
 
 function supabaseStore() {
-  const db = createClient(config.supabaseUrl, config.supabaseKey, {
+  const client = createClient(config.supabaseUrl, config.supabaseKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+  // Sign in once per instance; supabase-js renews an expired session on the next request.
+  let login = null;
+  const connect = async () => {
+    if (config.supabaseLogin) {
+      login ||= client.auth.signInWithPassword(config.supabaseLogin).then(({ error }) => {
+        if (error) throw new Error(`Supabase login: ${error.message}`);
+      });
+      await login.catch((err) => {
+        login = null; // let the next request try again
+        throw err;
+      });
+    }
+    return client;
+  };
   const ok = ({ data, error }) => {
     if (error) throw new Error(`Supabase: ${error.message}`);
     return data;
   };
   return {
     async getJob(id) {
-      const row = ok(await db.from('jobs').select('data').eq('id', id).maybeSingle());
+      const row = ok(await (await connect()).from('jobs').select('data').eq('id', id).maybeSingle());
       return row?.data || null;
     },
     async saveJob(job) {
       job.updatedAt = Date.now();
-      ok(await db.from('jobs').upsert({
+      ok(await (await connect()).from('jobs').upsert({
         id: job.id, source: job.source, owner: job.owner, status: job.status, data: job,
         created_at: new Date(job.createdAt).toISOString(),
         updated_at: new Date(job.updatedAt).toISOString(),
       }));
     },
     async listJobs(limit) {
-      return ok(await db.from('jobs').select('data').order('created_at', { ascending: false }).limit(limit)).map((r) => r.data);
+      return ok(await (await connect()).from('jobs').select('data').order('created_at', { ascending: false }).limit(limit)).map((r) => r.data);
     },
     // One atomic UPDATE, so two function instances can never work on the same job.
     async claim(id, ms) {
       const now = new Date();
-      const rows = ok(await db.from('jobs')
+      const rows = ok(await (await connect()).from('jobs')
         .update({ lock_until: new Date(now.getTime() + ms).toISOString() })
         .eq('id', id)
         .or(`lock_until.is.null,lock_until.lt."${now.toISOString()}"`)
@@ -42,25 +56,25 @@ function supabaseStore() {
       return rows.length === 1;
     },
     async release(id) {
-      ok(await db.from('jobs').update({ lock_until: null }).eq('id', id));
+      ok(await (await connect()).from('jobs').update({ lock_until: null }).eq('id', id));
     },
     async putFile(id, name, buffer, contentType) {
-      ok(await db.storage.from(BUCKET).upload(`${id}/${name}`, buffer, { contentType, upsert: true }));
+      ok(await (await connect()).storage.from(BUCKET).upload(`${id}/${name}`, buffer, { contentType, upsert: true }));
     },
     async getFile(id, name) {
-      return Buffer.from(await ok(await db.storage.from(BUCKET).download(`${id}/${name}`)).arrayBuffer());
+      return Buffer.from(await ok(await (await connect()).storage.from(BUCKET).download(`${id}/${name}`)).arrayBuffer());
     },
     /** paths: ["<id>/<name>"] → Map(path → temporary signed link) */
     async links(paths) {
       if (!paths.length) return new Map();
-      const rows = ok(await db.storage.from(BUCKET).createSignedUrls(paths, LINK_SECONDS));
+      const rows = ok(await (await connect()).storage.from(BUCKET).createSignedUrls(paths, LINK_SECONDS));
       return new Map(rows.filter((r) => r.signedUrl).map((r) => [r.path, r.signedUrl]));
     },
     async getSession(chatId) {
-      return ok(await db.from('telegram_sessions').select('data').eq('chat_id', String(chatId)).maybeSingle())?.data || {};
+      return ok(await (await connect()).from('telegram_sessions').select('data').eq('chat_id', String(chatId)).maybeSingle())?.data || {};
     },
     async saveSession(chatId, data) {
-      ok(await db.from('telegram_sessions').upsert({ chat_id: String(chatId), data }));
+      ok(await (await connect()).from('telegram_sessions').upsert({ chat_id: String(chatId), data }));
     },
   };
 }
@@ -110,8 +124,8 @@ function localStore() {
   };
 }
 
-export const usingSupabase = !!(config.supabaseUrl && config.supabaseKey);
+export const usingSupabase = !!(config.supabaseUrl && config.supabaseKey && (!config.supabaseLogin || config.supabaseLogin.password));
 if (config.onVercel && !usingSupabase) {
-  console.error('SUPABASE_URL / SUPABASE_SECRET_KEY are missing: jobs cannot be stored on Vercel.');
+  console.error('Supabase variables are missing: jobs cannot be stored on Vercel.');
 }
 export const store = usingSupabase ? supabaseStore() : localStore();

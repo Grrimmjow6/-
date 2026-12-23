@@ -62,7 +62,9 @@ export const config = {
   port: Number(env.PORT || 3000),
   appPassword: env.APP_PASSWORD || '',
   supabaseUrl: env.SUPABASE_URL || '',
-  supabaseKey: env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY || '',
+  // Either a secret key, or a publishable key plus the server's own limited login.
+  supabaseKey: env.SUPABASE_SECRET_KEY || env.SUPABASE_PUBLISHABLE_KEY || '',
+  supabaseLogin: env.SUPABASE_SECRET_KEY ? null : { email: env.SUPABASE_SERVER_EMAIL || '', password: env.SUPABASE_SERVER_PASSWORD || '' },
   telegramToken: env.TELEGRAM_BOT_TOKEN || '',
   allowedTelegramUsers: list(env.ALLOWED_TELEGRAM_USERS),
   mock: flag(env.MOCK),

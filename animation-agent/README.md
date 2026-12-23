@@ -38,7 +38,7 @@ npm test
 2. **Vercel**: Add New Project ← اختر المستودع ← **Root Directory = `animation-agent`** ← Framework = Other.
 3. أضف المتغيرات `OPENROUTER_API_KEY` و `HF_TOKEN` و `SUPABASE_URL` و `SUPABASE_SECRET_KEY` و `APP_PASSWORD`، ثم Deploy.
 
-تجد `SUPABASE_SECRET_KEY` في Supabase ← Settings ← API Keys ← Secret key. لا تضعه في أي مكان غير متغيرات Vercel.
+تجد `SUPABASE_SECRET_KEY` في Supabase ← Settings ← API Keys ← Secret key. لا تضعه في أي مكان غير متغيرات Vercel. ويمكن الاستغناء عنه بحساب محدود الصلاحيات (راجع `.env.example`).
 
 **تيليجرام (اختياري):** خذ توكن من [@BotFather](https://t.me/BotFather)، وأضف `TELEGRAM_BOT_TOKEN` و `ALLOWED_TELEGRAM_USERS` في Vercel، ثم شغّل مرة واحدة من جهازك (مع التوكن نفسه في `.env`):
 `PUBLIC_URL=https://your-site.vercel.app npm run webhook`
