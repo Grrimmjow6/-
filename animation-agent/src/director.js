@@ -32,7 +32,7 @@ Return ONLY a JSON object:
  * @param {string} [o.aspect]
  * @param {{id:string,name:string,look:string}[]} [o.saved] the user's saved characters to use
  */
-export async function planVideo({ idea, styleId, totalSeconds, sceneCount, imageDataUrl, aspect, saved = [] }) {
+export async function planVideo({ idea, styleId, totalSeconds, sceneCount, imageDataUrl, aspect, saved = [], motion }) {
   const style = getStyle(styleId);
   const total = clamp(Math.round(totalSeconds || 5), LIMITS.minScene, config.maxTotalSeconds);
   const fewest = Math.ceil(total / LIMITS.maxScene);
@@ -45,6 +45,7 @@ export async function planVideo({ idea, styleId, totalSeconds, sceneCount, image
     `TOTAL DURATION: ${total} seconds`,
     `ASPECT RATIO: ${aspect || config.defaultAspect} (compose shots for it)`,
     `NUMBER OF SCENES: exactly ${count}`,
+    ...(motion === 'mix' ? ['Also give every scene a "motion": "ai" for the few scenes whose action matters most (about one in three), "camera" for calm scenes that work as a still picture with a slow camera move.'] : []),
     ...(saved.length ? [
       'SAVED CHARACTERS: the story is about them. Put them in "cast" with exactly these ids, names and looks:',
       ...saved.map((c) => `- id "${c.id}", name "${c.name}", look "${c.look || 'exactly as in the reference picture'}"`),
@@ -155,6 +156,7 @@ export function normalizePlan(plan, { style, count = 1, total, saved = [], hasIm
       return {
         duration: clamp(Math.round(Number(s.duration) || LIMITS.maxScene), LIMITS.minScene, LIMITS.maxScene),
         cast: here.map((c) => c.id),
+        ...(['ai', 'camera'].includes(s.motion) && { motion: s.motion }),
         place: text(s.place).slice(0, 60),
         still: text(s.still).slice(0, 1000),
         prompt: [

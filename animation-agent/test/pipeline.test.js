@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 process.env.MOCK = '1';
 process.env.ENGINE = 'free';
 process.env.APP_PASSWORD = 'secret';
-const { createPlan, startProduction, runJob, redoScene, resumeWaiting } = await import('../src/pipeline.js');
+const { createPlan, startProduction, runJob, redoScene, resumeWaiting, sceneUpload, useUpload } = await import('../src/pipeline.js');
 const { parseEvents, QuotaError, withRetries } = await import('../src/spaces.js');
 const { normalizePlan } = await import('../src/director.js');
-const { mockImage } = await import('../src/ffmpeg.js');
+const { mockImage, mockClip, videoSeconds } = await import('../src/ffmpeg.js');
 const { store } = await import('../src/store.js');
 const { createServer } = await import('../src/server.js');
 const { config } = await import('../src/config.js');
@@ -133,4 +133,37 @@ test('passing failures are retried, a finished quota is not', async () => {
   n = 0;
   await assert.rejects(withRetries(async () => { n++; throw new QuotaError('q'); }, { pauseMs: 1 }), QuotaError);
   assert.equal(n, 1);
+});
+
+test('camera scenes, own clips and own pictures', async () => {
+  const { id } = await createPlan({ idea: 'x', totalSeconds: 9, sceneCount: 3, motion: 'camera' });
+  const clip = await mockClip({ seconds: 4, width: 320, height: 180 });
+  await startProduction(id, { scenes: ['camera', 'mine', 'camera'].map((motion) => ({ prompt: 'p', duration: 3, motion })) });
+  let job = await runJob(id, { budget: Infinity });
+  // Everything else gets made, then it waits for the user's clip.
+  assert.equal(job.status, 'media');
+  assert.deepEqual(job.plan.scenes.map((s) => s.status), ['done', 'pending', 'done']);
+  assert.ok(job.plan.scenes[1].frame); // the opening frame to use in the other tool
+  await assert.rejects(useUpload(id, 1, '../job.json'));
+  await assert.rejects(sceneUpload(id, 1, 'text/html'));
+  const { name } = await sceneUpload(id, 1, 'video/mp4');
+  await store.putFile(id, name, clip);
+  await useUpload(id, 1, name);
+  job = await runJob(id, { budget: Infinity });
+  assert.equal(job.status, 'done');
+  assert.equal(job.plan.scenes[1].duration, 4); // the clip's own length
+  const total = await videoSeconds(await store.getFile(id, job.output));
+  assert.ok(Math.abs(total - 10) < 0.2, `joined length ${total}`);
+
+  const picture = await sceneUpload(id, 0, 'image/jpeg');
+  await store.putFile(id, picture.name, await mockImage({ width: 300, height: 500 }));
+  await useUpload(id, 0, picture.name);
+  job = await runJob(id, { budget: Infinity });
+  assert.equal(job.status, 'done');
+  assert.equal(job.plan.scenes[0].frame, picture.name);
+});
+
+test('mixed motion animates only some scenes', async () => {
+  const { plan } = await createPlan({ idea: 'x', totalSeconds: 60, sceneCount: 6, motion: 'mix' });
+  assert.deepEqual(plan.scenes.map((s) => s.motion), ['ai', 'camera', 'camera', 'ai', 'camera', 'camera']);
 });

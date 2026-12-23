@@ -36,16 +36,58 @@ export const lastFrame = (video) =>
 
 // Supabase's free plan takes files up to 50MB, so long videos get a lower bitrate.
 const MAX_FINAL_KBIT = 44 * 8192;
+const SOUND_KBIT = 170;
+
+/** Size and bitrate shared by every scene of one video. Fixed once, or the scenes could not be joined. */
+export const clipFormat = (resolution, aspect, totalSeconds) => ({
+  ...outputSize(resolution, aspect, totalSeconds),
+  kbit: Math.min(6000, Math.floor(MAX_FINAL_KBIT / Math.max(totalSeconds, 1)) - SOUND_KBIT),
+});
+export const fitsInFile = (format, totalSeconds) => totalSeconds * (format.kbit + SOUND_KBIT) <= MAX_FINAL_KBIT;
+
+/** Length of a video in seconds. */
+export const videoSeconds = (video) =>
+  withTemp(async (tmp) => {
+    await fs.writeFile(tmp('in.mp4'), video);
+    const info = await run(FFMPEG, ['-hide_banner', '-i', tmp('in.mp4')]).catch((e) => e);
+    const t = (info.stderr || '').match(/Duration: (\d+):(\d+):([\d.]+)/);
+    if (!t || !/Stream #.*Video:/.test(info.stderr)) throw new Error('هذا الملف ليس فيديو صالحاً');
+    return t[1] * 3600 + t[2] * 60 + Number(t[3]);
+  });
+
+const EASE = '(1-cos(PI*on/FRAMES))/2'; // slow start, slow end
+const CAMERA_MOVES = [
+  { z: `1+0.2*${EASE}`, x: '(iw-iw/zoom)/2', y: '(ih-ih/zoom)*0.4' }, // move in
+  { z: '1.16', x: `(iw-iw/zoom)*${EASE}`, y: '(ih-ih/zoom)/2' }, // left to right
+  { z: `1.2-0.2*${EASE}`, x: '(iw-iw/zoom)/2', y: '(ih-ih/zoom)*0.4' }, // move out
+  { z: '1.16', x: `(iw-iw/zoom)*(1-${EASE})`, y: '(ih-ih/zoom)/2' }, // right to left
+  { z: '1.16', x: '(iw-iw/zoom)/2', y: `(ih-ih/zoom)*(1-${EASE})` }, // rise
+];
+
+/** A still picture with a slow camera move. Needs no GPU, so it uses none of the free quota. */
+export const cameraClip = (picture, { width, height, seconds, move }) =>
+  withTemp(async (tmp) => {
+    await fs.writeFile(tmp('in'), picture);
+    const frames = Math.round(seconds * 24);
+    const m = CAMERA_MOVES[move % CAMERA_MOVES.length];
+    const v = (s) => s.replaceAll('FRAMES', frames);
+    // The move is worked out on a 3x larger picture, otherwise it visibly shakes.
+    await ffmpeg([
+      '-i', tmp('in'), '-frames:v', String(frames),
+      '-vf', `scale=${width * 3}:${height * 3}:force_original_aspect_ratio=increase:flags=bicubic,crop=${width * 3}:${height * 3},zoompan=z='${v(m.z)}':x='${v(m.x)}':y='${v(m.y)}':d=${frames}:s=${width}x${height}:fps=24,format=yuv420p`,
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '12', tmp('out.mp4'),
+    ]);
+    return fs.readFile(tmp('out.mp4'));
+  });
 
 /**
  * Bring a raw clip to the exact format of the final video (size, frame rate, sound, bitrate).
  * Every scene ends up identical, so joining even a long video is a plain copy.
  */
-export const finishClip = (video, { width, height, audio, seconds, totalSeconds }) =>
+export const finishClip = (video, { width, height, kbit, audio, seconds }) =>
   withTemp(async (tmp) => {
     await fs.writeFile(tmp('in.mp4'), video);
     const sound = audio && (await hasAudio(tmp('in.mp4')));
-    const kbit = Math.min(6000, Math.floor(MAX_FINAL_KBIT / Math.max(totalSeconds, 1)) - 170);
     await ffmpeg([
       '-i', tmp('in.mp4'),
       ...(sound ? [] : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']),

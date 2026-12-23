@@ -89,6 +89,10 @@ function supabaseStore() {
       const rows = ok(await (await connect()).storage.from(BUCKET).createSignedUrls(paths, LINK_SECONDS));
       return new Map(rows.filter((r) => r.signedUrl).map((r) => [r.path, r.signedUrl]));
     },
+    /** Where the browser can send a big file directly (Vercel only accepts small requests). */
+    async uploadUrl(id, name) {
+      return ok(await (await connect()).storage.from(BUCKET).createSignedUploadUrl(`${id}/${name}`)).signedUrl;
+    },
     async getSession(chatId) {
       return ok(await (await connect()).from('telegram_sessions').select('data').eq('chat_id', String(chatId)).maybeSingle())?.data || {};
     },
@@ -133,6 +137,7 @@ function localStore() {
       return (await localJobs()).slice(0, limit);
     },
     listByStatus: async (status, limit) => (await localJobs()).filter((j) => j.status === status).slice(0, limit),
+    uploadUrl: async (id, name) => `/api/jobs/${id}/upload/${name}`,
     deleteJob: (id) => fs.rm(dir(id), { recursive: true, force: true }),
     listCharacters: readCharacters,
     saveCharacter: async (character) => writeCharacters([character, ...(await readCharacters())]),

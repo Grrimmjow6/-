@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { config, LIMITS, ASPECTS, MAX_CAST } from './config.js';
 import { STYLES } from './styles.js';
-import { createPlan, startProduction, redoScene, resumeWaiting } from './pipeline.js';
+import { createPlan, startProduction, redoScene, resumeWaiting, sceneUpload, useUpload } from './pipeline.js';
 import { store, usingSupabase } from './store.js';
 import { kick } from './runner.js';
 import { telegramWebhook } from './telegram.js';
@@ -45,8 +45,9 @@ async function view(jobs, { scenes = true } = {}) {
         cast: (j.plan.cast || []).map(({ id, name, name_ar, look, ref }) => ({
           id, name: name_ar || name, look, imageUrl: (ref && links.get(ref)) || null, saved: !!ref?.startsWith('characters/'),
         })),
-        scenes: j.plan.scenes.map(({ prompt, duration, caption_ar, status, file, frame }) => ({
-          prompt, duration, caption_ar, status, videoUrl: link(file), frameUrl: link(frame),
+        scenes: j.plan.scenes.map(({ prompt, duration, caption_ar, status, file, frame, motion = 'ai', source }, i) => ({
+          prompt, duration, caption_ar, status, motion, uploaded: !!source, videoUrl: link(file),
+          frameUrl: link(frame || (i === 0 && (j.styledImage || j.input.imageFile))),
         })),
       },
     };
@@ -116,10 +117,27 @@ export function createServer() {
   }));
 
   app.post('/api/jobs/:id/scenes/:index/redo', auth, wrap(async (req, res) => {
-    const job = await redoScene(req.params.id, Number(req.params.index), { prompt: req.body?.prompt });
+    const job = await redoScene(req.params.id, Number(req.params.index), { prompt: req.body?.prompt, motion: req.body?.motion });
     kick(job.id);
     res.json(await viewOne(job));
   }));
+
+  // The user's own clip or picture for a scene: 1) ask where to send it, 2) send it there, 3) use it.
+  app.post('/api/jobs/:id/scenes/:index/upload', auth, wrap(async (req, res) => {
+    res.json(await sceneUpload(req.params.id, Number(req.params.index), req.body?.type));
+  }));
+  app.post('/api/jobs/:id/scenes/:index/media', auth, wrap(async (req, res) => {
+    const job = await useUpload(req.params.id, Number(req.params.index), String(req.body?.name));
+    if (job.status === 'generating') kick(job.id);
+    res.json(await viewOne(job));
+  }));
+  if (!usingSupabase) {
+    app.put('/api/jobs/:id/upload/:name', auth, express.raw({ type: () => true, limit: '50mb' }), wrap(async (req, res) => {
+      if (!/^up-\d+-[a-f0-9]{8}\.\w+$/.test(req.params.name)) throw new Error('ملف غير صالح');
+      await store.putFile(req.params.id, req.params.name, req.body);
+      res.json({ ok: true });
+    }));
+  }
 
   // Saved characters: from an uploaded picture, or from a character drawn for a video.
   const characters = async () => {

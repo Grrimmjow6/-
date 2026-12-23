@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { styleId: null, aspect: null, resolution: null, image: null, mode: 'cast', characters: [], picked: new Set(), job: null, cfg: null, timer: null };
+const state = { styleId: null, aspect: null, resolution: null, image: null, mode: 'cast', motion: 'ai', characters: [], picked: new Set(), job: null, cfg: null, timer: null };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -51,6 +51,14 @@ const MODES = {
   cast: ['🎭 ثبات الشخصيات', 'تُرسم كل شخصية مرة واحدة، ثم يبدأ كل مشهد بلقطة مرسومة منها. الأفضل للقصص والفيديوهات الطويلة.'],
   flow: ['🎞 لقطة متواصلة', 'يبدأ كل مشهد من آخر لقطة في المشهد السابق. مناسبة للمقاطع القصيرة، وقد تتغير الأشكال إذا طال الفيديو.'],
 };
+const MOTIONS = {
+  ai: ['🎬 حركة كاملة', 'الذكاء الاصطناعي يحرّك كل المشاهد. الأجمل، لكنه يستهلك الحصة اليومية بسرعة.'],
+  mix: ['⚖️ مزيج', 'المشاهد المهمة بحركة كاملة، والباقي صور بحركة كاميرا هادئة. يوفّر الحصة للفيديوهات الطويلة.'],
+  camera: ['🖼 صور بحركة كاميرا', 'كل مشهد صورة تقترب منها الكاميرا أو تتحرك عليها. وإذا رفعت صورك بنفسك فلا تُستهلك الحصة.'],
+  mine: ['📤 مقاطعي أنا', 'الموقع يكتب المشاهد ويرسم أول لقطة لكل مشهد، ثم تحركها في Google Flow أو غيره وترفع المقاطع ليجمعها.'],
+};
+const SCENE_MOTIONS = { ai: '🎬 حركة كاملة', camera: '🖼 صورة بحركة كاميرا', mine: '📤 مقطع من عندي' };
+const UPLOAD_TYPES = 'video/mp4,video/quicktime,video/webm,image/jpeg,image/png,image/webp';
 const clock = (n) => (n < 60 ? `${n} ثانية` : `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')} دقيقة`);
 const ASPECT_LABEL = { '9:16': '📱 9:16', '16:9': '🖥 16:9', '1:1': '⬛ 1:1', '4:3': '4:3', '3:4': '3:4', '21:9': '🎞 21:9' };
 
@@ -81,6 +89,12 @@ async function init() {
     state.mode = v;
     $('modeHint').textContent = MODES[v][1];
   };
+  const showMotion = (v) => {
+    state.motion = v;
+    $('motionHint').textContent = MOTIONS[v][1];
+  };
+  chips($('motions'), Object.keys(MOTIONS), state.motion, showMotion, (v) => MOTIONS[v][0]);
+  showMotion(state.motion);
   chips($('modes'), Object.keys(MODES), state.mode, showMode, (v) => MODES[v][0]);
   showMode(state.mode);
   $('len').oninput = updateCostHint;
@@ -207,6 +221,7 @@ async function makePlan() {
   fd.append('totalSeconds', $('len').value);
   fd.append('audio', $('audio').checked);
   fd.append('mode', state.mode);
+  fd.append('motion', state.motion);
   fd.append('characterIds', [...state.picked].join(','));
   fd.append('stylizeImage', $('stylize').checked);
   if ($('scenes').value) fd.append('sceneCount', $('scenes').value);
@@ -226,7 +241,48 @@ async function makePlan() {
   }
 }
 
-function showPlan(job) {
+const uploadButton = (i, label) => `<label class="button ghost upload">${label}<input type="file" accept="${UPLOAD_TYPES}" data-i="${i}" hidden /></label>`;
+
+/** Send a clip or picture straight to storage (it can be too big for the site itself), then use it. */
+async function sendMedia(job, i, file) {
+  let body = file;
+  if (file.type.startsWith('image/')) body = await shrink(file);
+  if (body.size > 49 * 1024 * 1024) throw new Error('الملف أكبر من 50 ميجابايت');
+  const post = (path, data) => api(`/api/jobs/${job.id}/scenes/${i}/${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  });
+  const type = body.type || (/\.mov$/i.test(file.name) ? 'video/quicktime' : 'video/mp4');
+  const { url, name } = await post('upload', { type });
+  if (url.startsWith('/')) await api(url, { method: 'PUT', headers: { 'Content-Type': type }, body });
+  else {
+    const res = await fetch(url, { method: 'PUT', headers: { 'Content-Type': type }, body });
+    if (!res.ok) throw new Error('تعذّر رفع الملف، حاول مرة أخرى');
+  }
+  return post('media', { name });
+}
+
+function wireUploads(root, job, done) {
+  root.querySelectorAll('.upload input').forEach((el) => {
+    el.onchange = async () => {
+      const file = el.files[0];
+      if (!file) return;
+      const label = el.parentElement;
+      const text = label.firstChild.textContent;
+      label.firstChild.textContent = '⏳ يُرفع…';
+      label.classList.add('busy');
+      try {
+        done(await sendMedia(job, Number(el.dataset.i), file), Number(el.dataset.i));
+      } catch (err) {
+        toast(err.message);
+        el.value = '';
+        label.firstChild.textContent = text;
+        label.classList.remove('busy');
+      }
+    };
+  });
+}
+
+function showPlan(job, scroll = true) {
   state.job = job;
   $('planCard').hidden = false;
   $('resultCard').hidden = true;
@@ -240,18 +296,28 @@ function showPlan(job) {
       <div class="scene-head"><b>مشهد ${i + 1}</b><span class="muted">${esc(s.caption_ar)}</span>
         <span style="margin-inline-start:auto" class="muted">ثواني</span><input type="number" class="dur" min="${state.cfg.minScene}" max="${state.cfg.maxScene}" value="${s.duration}" /></div>
       <textarea class="prompt" rows="4">${esc(s.prompt)}</textarea>
+      <div class="scene-foot"><select class="motion" aria-label="طريقة تحريك المشهد ${i + 1}">${Object.entries(SCENE_MOTIONS)
+        .map(([v, label]) => `<option value="${v}"${v === s.motion ? ' selected' : ''}>${label}</option>`).join('')}</select>
+        ${uploadButton(i, s.uploaded || (i > 0 && s.frameUrl) ? '✅ تم الرفع (تغيير)' : '📤 ارفع صورة أو فيديو')}</div>
     </div>`,
     )
     .join('');
+  wireUploads($('sceneList'), job, (updated, i) => {
+    // Keep what was typed in the other scenes.
+    const edits = editedScenes();
+    updated.plan.scenes.forEach((s, n) => Object.assign(s, edits[n], n === i ? { motion: s.motion } : {}));
+    showPlan(updated, false);
+  });
   $('sceneList').querySelectorAll('.dur').forEach((el) => (el.oninput = renderEstimate));
   renderEstimate();
-  $('planCard').scrollIntoView({ behavior: 'smooth' });
+  if (scroll) $('planCard').scrollIntoView({ behavior: 'smooth' });
 }
 
 function editedScenes() {
   return [...$('sceneList').querySelectorAll('.scene')].map((el, i) => ({
     prompt: el.querySelector('.prompt').value,
     duration: Number(el.querySelector('.dur').value),
+    motion: el.querySelector('.motion').value,
     caption_ar: state.job.plan.scenes[i].caption_ar,
   }));
 }
@@ -325,19 +391,33 @@ function renderProgress(job) {
     .map((s, i) => `<div class="prog">${icon(s)} <div>مشهد ${i + 1}<br /><span class="muted">${esc(s.caption_ar)}</span></div>
       <div class="side">${!busy && job.editable && job.status !== 'planned' && (s.status === 'done' || s.frameUrl || job.status === 'failed') ? `<button type="button" class="ghost redo" data-i="${i}">🔄 إعادة</button>` : ''}
       ${s.videoUrl ? `<video src="${esc(s.videoUrl)}" ${s.frameUrl ? `poster="${esc(s.frameUrl)}"` : ''} preload="metadata" muted loop playsinline></video>`
-        : s.frameUrl ? `<img src="${esc(s.frameUrl)}" alt="" />` : ''}</div></div>`)
+        : s.frameUrl ? `<img src="${esc(s.frameUrl)}" alt="" />` : ''}</div></div>
+      ${job.status === 'media' && s.motion === 'mine' && s.status !== 'done' ? `<div class="mine">
+        ${s.frameUrl ? `<a class="button ghost" href="${esc(s.frameUrl + (s.frameUrl.startsWith('http') ? `&download=scene-${i + 1}.jpg` : ''))}" download="scene-${i + 1}.jpg">⬇️ أول لقطة</a>` : ''}
+        <button type="button" class="ghost copy" data-i="${i}">📋 انسخ الوصف</button>
+        ${uploadButton(i, `📤 ارفع مقطع المشهد ${i + 1}`)}</div>` : ''}`)
     .join('');
   $('progress').querySelectorAll('video').forEach((v) => (v.onclick = () => (v.paused ? v.play() : v.pause())));
   $('progress').querySelectorAll('.redo').forEach((el) => (el.onclick = () => openRedo(job, Number(el.dataset.i), el.closest('.prog'))));
+  wireUploads($('progress'), job, follow);
+  $('progress').querySelectorAll('.copy').forEach((el) => (el.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(scenes[el.dataset.i].prompt);
+      toast('تم النسخ');
+    } catch {
+      prompt('انسخ الوصف:', scenes[el.dataset.i].prompt);
+    }
+  }));
   $('log').innerHTML = job.log.slice().reverse().map((l) => `<li>${new Date(l.t).toLocaleTimeString('ar')} — ${esc(l.msg)}</li>`).join('');
   const done = job.status === 'done';
   $('finalVideo').hidden = !done;
   const waiting = job.status === 'waiting';
-  const failed = job.status === 'failed' || waiting;
+  const media = job.status === 'media';
+  const failed = job.status === 'failed' || waiting || media;
   $('resultActions').hidden = !(done || failed);
-  $('resumeBtn').hidden = !failed;
+  $('resumeBtn').hidden = !failed || media;
   $('stopNote').hidden = !failed;
-  $('stopNote').textContent = failed ? `${waiting ? '🌙' : '⏸'} ${job.error}` : '';
+  $('stopNote').textContent = failed ? `${waiting ? '🌙' : media ? '📤' : '⏸'} ${job.error}` : '';
   $('download').hidden = !done;
   if (done && $('finalVideo').getAttribute('src') !== job.videoUrl) {
     $('finalVideo').src = job.videoUrl;
@@ -353,7 +433,10 @@ function openRedo(job, i, row) {
   box.className = 'redoBox';
   box.innerHTML = `<p class="muted">عدّل وصف المشهد إذا أردت، أو اتركه كما هو لمحاولة جديدة.</p>
     <textarea rows="5" dir="ltr">${esc(job.plan.scenes[i].prompt)}</textarea>
-    <div class="actions"><button type="button" class="primary">🔄 أعد المشهد ${i + 1}</button><button type="button" class="ghost">إلغاء</button></div>`;
+    <select class="motion" aria-label="طريقة التحريك">${Object.entries(SCENE_MOTIONS)
+      .map(([v, label]) => `<option value="${v}"${v === job.plan.scenes[i].motion ? ' selected' : ''}>${label}</option>`).join('')}</select>
+    <div class="actions"><button type="button" class="primary">🔄 أعد المشهد ${i + 1}</button>${uploadButton(i, '📤 أو ارفع ملفك')}<button type="button" class="ghost">إلغاء</button></div>`;
+  wireUploads(box, job, follow);
   const [go, cancel] = box.querySelectorAll('button');
   cancel.onclick = () => box.remove();
   go.onclick = async () => {
@@ -362,7 +445,7 @@ function openRedo(job, i, row) {
       follow(await api(`/api/jobs/${job.id}/scenes/${i}/redo`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: box.querySelector('textarea').value }),
+        body: JSON.stringify({ prompt: box.querySelector('textarea').value, motion: box.querySelector('.motion').value }),
       }));
     } catch (err) {
       toast(err.message);
@@ -394,7 +477,7 @@ async function loadGallery() {
     $('gallery').innerHTML = jobs
       .map(
         (j) => `<div class="thumb" data-id="${j.id}">
-        ${j.videoUrl ? `<video src="${j.videoUrl}#t=0.5" muted preload="metadata"></video>` : `<div class="ph">${j.status === 'failed' ? '⚠️' : j.status === 'waiting' ? '🌙' : j.status === 'planned' ? '📝' : '⏳'}</div>`}
+        ${j.videoUrl ? `<video src="${j.videoUrl}#t=0.5" muted preload="metadata"></video>` : `<div class="ph">${j.status === 'failed' ? '⚠️' : j.status === 'waiting' ? '🌙' : j.status === 'media' ? '📤' : j.status === 'planned' ? '📝' : '⏳'}</div>`}
         <div>${esc(j.plan?.title_ar || j.input.idea || '…')}</div></div>`,
       )
       .join('');

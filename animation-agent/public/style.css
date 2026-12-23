@@ -110,3 +110,10 @@ button, .button {
 .redoBox { padding: 12px; border: 1px solid var(--accent); border-radius: 12px; margin: 8px 0; }
 .redoBox p { margin: 0 0 8px; }
 .redoBox textarea { text-align: left; font-size: .88rem; }
+
+.scene-foot, .mine { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.mine { margin: 0 0 12px; }
+select.motion { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: #0f1218; color: var(--text); font: inherit; font-size: .88rem; }
+.redoBox select.motion { margin-top: 8px; }
+.upload { display: inline-block; cursor: pointer; font-size: .88rem; }
+.upload.busy { opacity: .6; pointer-events: none; }

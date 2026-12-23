@@ -4,7 +4,9 @@ import { getStyle } from './styles.js';
 import { planVideo } from './director.js';
 import { generateImage, submitVideo, getVideoStatus, downloadVideo } from './openrouter.js';
 import { generateClip, generatePicture, QuotaError } from './spaces.js';
-import { lastFrame, finishClip, joinClips, mockClip, mockImage, frameSize, pictureSize, outputSize } from './ffmpeg.js';
+import {
+  lastFrame, finishClip, joinClips, mockClip, mockImage, cameraClip, videoSeconds, frameSize, pictureSize, clipFormat, fitsInFile,
+} from './ffmpeg.js';
 import { store } from './store.js';
 
 // A Vercel function lives at most 300s, so production is a series of short steps whose
@@ -14,8 +16,14 @@ const RUN_BUDGET = 50_000; // start another step only this early in an invocatio
 const LEASE = 310_000;
 const SHORT_SCENE = 5; // every free video model can make this length
 
-/** A job in one of these can be started (again). "waiting" = the free quota ran out. */
-export const STARTABLE = ['planned', 'failed', 'waiting'];
+/**
+ * How a scene moves. 'ai': a video model animates it. 'camera': a still picture with a camera
+ * move. 'mine': the user uploads a clip made elsewhere (Google Flow, Kling…).
+ */
+const MOTIONS = ['ai', 'camera', 'mine'];
+
+/** A job in one of these can be started (again). "waiting" = the free quota ran out, "media" = clips from the user are missing. */
+export const STARTABLE = ['planned', 'failed', 'waiting', 'media'];
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const log = (job, msg) => {
@@ -44,6 +52,7 @@ function normalizeInput(input) {
     audio: on(input.audio),
     // 'cast': every scene opens on a frame painted from the character pictures.
     // 'flow': every scene goes on from the last frame of the one before, as one long take.
+    motion: ['mix', ...MOTIONS].includes(input.motion) ? input.motion : 'ai',
     mode: input.mode === 'flow' ? 'flow' : 'cast',
     stylizeImage: on(input.stylizeImage),
   };
@@ -68,7 +77,13 @@ export async function createPlan(rawInput, { image, source = 'web', owner = '', 
     input.imageFile = `input.${extOf(image.mimetype)}`;
     await store.putFile(job.id, input.imageFile, image.buffer, image.mimetype);
   }
-  job.plan.scenes.forEach((s) => (s.status = 'pending'));
+  const chosen = job.plan.scenes.filter((s) => s.motion === 'ai').length;
+  const sensible = chosen > 0 && chosen <= Math.ceil(job.plan.scenes.length / 2);
+  job.plan.scenes.forEach((s, i) => {
+    s.status = 'pending';
+    if (input.motion !== 'mix') s.motion = input.motion;
+    else if (!sensible || !s.motion) s.motion = i % 3 === 0 ? 'ai' : 'camera';
+  });
   job.estimate = estimateCost(job.plan.scenes, input.resolution);
   log(job, `الخطة جاهزة: ${job.plan.scenes.length} مشهد، ${job.estimate.seconds} ثانية`);
   await store.saveJob(job);
@@ -98,7 +113,12 @@ function applyEdits(job, scenes) {
   job.plan.scenes = scenes.slice(0, MAX_SCENES).map((s, i) => {
     const old = job.plan.scenes[i];
     const prompt = String(s.prompt || old?.prompt || '').slice(0, 4000);
+    const motion = MOTIONS.includes(s.motion) ? s.motion : old?.motion || 'ai';
     return {
+      motion,
+      frame: old?.frame || null, // before production starts, only a picture the user uploaded
+      ownFrame: old?.ownFrame,
+      source: motion === 'mine' ? old?.source : null,
       cast: old?.cast || [],
       place: old?.place || '',
       still: prompt === old?.prompt ? old.still : '', // the old opening frame no longer fits
@@ -112,7 +132,7 @@ function applyEdits(job, scenes) {
 }
 
 /** Make one scene again, with a new prompt if given, and rebuild the final video. */
-export async function redoScene(id, index, { prompt } = {}) {
+export async function redoScene(id, index, { prompt, motion } = {}) {
   if (!(await store.claim(id, 30_000))) throw new Error('هذا الطلب قيد التنفيذ حالياً');
   try {
     const job = await store.getJob(id);
@@ -124,10 +144,55 @@ export async function redoScene(id, index, { prompt } = {}) {
       scene.prompt = String(prompt).slice(0, 4000);
       scene.still = '';
     }
-    scene.take = (scene.take || 1) + 1;
-    Object.assign(scene, { status: 'pending', file: null, frame: null });
-    Object.assign(job, { status: 'generating', error: null, output: null });
+    if (MOTIONS.includes(motion)) scene.motion = motion;
+    if (!scene.ownFrame) scene.frame = null;
+    reopen(job, scene);
+    scene.source = null;
     log(job, `إعادة المشهد ${index + 1}`);
+    await store.saveJob(job);
+    return job;
+  } finally {
+    await store.release(id);
+  }
+}
+
+/** Put a scene of a started video back to work. */
+function reopen(job, scene) {
+  scene.take = (scene.take || 1) + 1;
+  Object.assign(scene, { status: 'pending', file: null });
+  Object.assign(job, { status: 'generating', error: null, output: null });
+}
+
+const MEDIA_TYPES = {
+  'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
+};
+
+/** Where the browser should send its own clip or picture for a scene. */
+export async function sceneUpload(id, index, type) {
+  const job = await store.getJob(id);
+  if (!job?.plan.scenes[index]) throw new Error('المشهد غير موجود');
+  if (!MEDIA_TYPES[type]) throw new Error('ارفع فيديو (MP4 أو MOV) أو صورة (JPG أو PNG)');
+  const name = `up-${index + 1}-${crypto.randomUUID().slice(0, 8)}.${MEDIA_TYPES[type]}`;
+  return { name, url: await store.uploadUrl(id, name) };
+}
+
+/** Use an uploaded clip as the scene, or an uploaded picture as its opening frame. */
+export async function useUpload(id, index, name) {
+  if (!new RegExp(`^up-${index + 1}-[a-f0-9]{8}\\.(mp4|mov|webm|jpg|png|webp)$`).test(name)) throw new Error('ملف غير صالح');
+  if (!(await store.claim(id, 30_000))) throw new Error('انتظر حتى ينتهي الإنتاج');
+  try {
+    const job = await store.getJob(id);
+    const scene = job?.plan.scenes[index];
+    if (!scene || job.version !== 2) throw new Error('المشهد غير موجود');
+    if (!['done', ...STARTABLE].includes(job.status)) throw new Error('انتظر حتى ينتهي الإنتاج');
+    if (/\.(mp4|mov|webm)$/.test(name)) {
+      Object.assign(scene, { motion: 'mine', source: name });
+    } else {
+      Object.assign(scene, { frame: name, ownFrame: true, source: null });
+      if (scene.motion === 'mine') scene.motion = 'camera';
+    }
+    if (job.status !== 'planned') reopen(job, scene);
+    log(job, `أضفت ملفك إلى المشهد ${index + 1}`);
     await store.saveJob(job);
     return job;
   } finally {
@@ -214,29 +279,45 @@ async function step(job, save) {
     }
   }
 
-  const painted = config.engine === 'free' && input.mode !== 'flow' && plan.scenes.length > 1;
-  const withPictures = painted || (plan.cast || []).some((c) => c.ref);
-  if (withPictures && (await drawCast(job, save))) return;
-  const needsFrame = (s, i) => s.status !== 'done' && !s.frame && !startsFromPhoto(job, i) && (painted || (withPictures && i === 0));
+  const { scenes } = plan;
+  const open = (s) => s.status !== 'done';
+  const painted = config.engine === 'free' && input.mode !== 'flow' && scenes.length > 1;
+  const savedCast = (plan.cast || []).some((c) => c.ref);
+  const needsFrame = (s, i) => open(s) && !s.source && !s.frame && !startsFromPhoto(job, i)
+    && (painted || (s.motion || 'ai') !== 'ai' || (savedCast && i === 0));
+  if (scenes.some(needsFrame) && (await drawCast(job, scenes.filter(needsFrame), save))) return;
 
+  // No GPU needed: a camera move on a picture that is ready, or the user's own clip.
+  const light = (s, i) => open(s) && (s.source || (s.motion === 'camera' && !needsFrame(s, i)));
   if (job.clipsPaused) {
     // Too little quota left for a clip can still be enough for pictures: use it up.
-    const i = plan.scenes.findIndex(needsFrame);
-    if (i < 0) throw new QuotaError(job.clipsPaused.message, job.clipsPaused.retryAt);
+    const ready = scenes.findIndex(light);
+    if (ready >= 0) return renderScene(job, ready, painted, save);
+    const i = scenes.findIndex(needsFrame);
+    if (i < 0) throw new QuotaError(job.clipsPaused.message, job.clipsPaused.retryAt, job.clipsPaused.detail);
     return paintFrame(job, i, save);
   }
 
-  const i = plan.scenes.findIndex((s) => s.status !== 'done');
+  const blocked = (s, i) => (s.motion === 'mine' && !s.source && !needsFrame(s, i))
+    || (!painted && i > 0 && (s.motion || 'ai') === 'ai' && !s.frame && open(scenes[i - 1])); // goes on from the scene before
+  const i = scenes.findIndex((s, n) => open(s) && !blocked(s, n));
   if (i >= 0) {
-    if (needsFrame(plan.scenes[i], i)) return paintFrame(job, i, save);
+    if (needsFrame(scenes[i], i)) return paintFrame(job, i, save);
     try {
       return await renderScene(job, i, painted, save);
     } catch (err) {
       if (!(err instanceof QuotaError)) throw err;
-      plan.scenes[i].status = 'pending';
+      scenes[i].status = 'pending';
       job.clipsPaused = { message: err.message, retryAt: err.retryAt, detail: err.detail };
       return;
     }
+  }
+  const missing = scenes.flatMap((s, n) => (open(s) && s.motion === 'mine' && !s.source ? [n + 1] : []));
+  if (missing.length) {
+    job.status = 'media';
+    job.error = `بانتظار مقاطعك للمشاهد: ${missing.join('، ')}`;
+    log(job, job.error);
+    return;
   }
 
   log(job, 'تركيب الفيديو النهائي…');
@@ -253,10 +334,10 @@ async function step(job, save) {
 const startsFromPhoto = (job, i) => i === 0 && !!job.input.imageFile;
 
 /** Draw the next missing character. Returns false when nobody is missing. */
-async function drawCast(job, save) {
+async function drawCast(job, scenes, save) {
   const { input, plan } = job;
   const style = getStyle(input.styleId).prompt;
-  const used = new Set(plan.scenes.flatMap((s) => s.cast || []));
+  const used = new Set(scenes.flatMap((s) => s.cast || []));
 
   for (const [i, c] of (plan.cast || []).entries()) {
     if (c.ref || !used.has(c.id)) continue;
@@ -333,16 +414,26 @@ async function renderScene(job, i, painted, save) {
   const scene = plan.scenes[i];
   let size = frameSize(input.resolution, input.aspect);
   scene.status = 'generating';
-  log(job, `تحريك المشهد ${i + 1}/${plan.scenes.length}…`);
+  log(job, scene.source ? `تجهيز مقطعك للمشهد ${i + 1}…` : `تحريك المشهد ${i + 1}/${plan.scenes.length}…`);
   await save();
 
   let startName = scene.frame || null;
-  if (startsFromPhoto(job, i)) startName = job.styledImage || input.imageFile;
-  else if (!painted && i > 0) startName = `last-${i}.jpg`;
-  const image = startName ? await readPicture(pathOf(job, startName)) : null;
+  if (!startName && startsFromPhoto(job, i)) startName = job.styledImage || input.imageFile;
+  else if (!startName && !painted && i > 0) startName = `last-${i}.jpg`;
+  const image = startName && !scene.source ? await readPicture(pathOf(job, startName)) : null;
+
+  const total = () => estimateCost(plan.scenes, input.resolution).seconds;
+  job.format ||= clipFormat(input.resolution, input.aspect, total());
 
   let raw;
-  if (config.mock) {
+  if (scene.source) {
+    raw = await store.getFile(job.id, scene.source);
+    const planned = scene.duration;
+    scene.duration = Math.min(30, Math.max(1, Math.floor((await videoSeconds(raw)) * 2) / 2));
+    if (scene.duration > planned && !fitsInFile(job.format, total())) scene.duration = planned;
+  } else if (scene.motion === 'camera') {
+    raw = await cameraClip(image.buffer, { width: job.format.width, height: job.format.height, seconds: scene.duration, move: i + (scene.take || 1) - 1 });
+  } else if (config.mock) {
     raw = await mockClip({ seconds: scene.duration, ...size });
   } else if (config.engine === 'free') {
     const make = () => generateClip({ prompt: scene.prompt, seconds: scene.duration, ...size, image, timeoutMs: STEP_TIMEOUT });
@@ -367,10 +458,7 @@ async function renderScene(job, i, painted, save) {
   if (!painted && i < plan.scenes.length - 1) {
     await store.putFile(job.id, `last-${i + 1}.jpg`, await lastFrame(raw), 'image/jpeg');
   }
-  const { seconds } = estimateCost(plan.scenes, input.resolution);
-  const clip = await finishClip(raw, {
-    ...outputSize(input.resolution, input.aspect, seconds), audio: input.audio, seconds: scene.duration, totalSeconds: seconds,
-  });
+  const clip = await finishClip(raw, { ...job.format, audio: input.audio, seconds: scene.duration });
   const name = `scene-${i + 1}-t${scene.take || 1}.mp4`;
   await store.putFile(job.id, name, clip, 'video/mp4');
   scene.file = name;
