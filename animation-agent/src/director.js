@@ -47,6 +47,9 @@ export async function planVideo({ idea, styleId, totalSeconds, sceneCount, image
   const userContent = [{ type: 'text', text: brief }];
   if (imageDataUrl) userContent.push({ type: 'image_url', image_url: { url: imageDataUrl } });
 
+  // For models without eyes: guessing what the picture shows would contradict it.
+  const blindBrief = `${brief}\nYou cannot see the image. Never invent or describe the looks of its subjects: call them "the character from the first frame" in every scene, and leave "characters" empty. Describe only the action, camera, light and new elements.`;
+
   const ask = async (model, signal) => {
     const send = (content) => chatJson({
       model, signal,
@@ -55,7 +58,7 @@ export async function planVideo({ idea, styleId, totalSeconds, sceneCount, image
     try {
       const plan = await send(userContent).catch((err) => {
         // Retry without the picture only when this model cannot read pictures.
-        if (imageDataUrl && !signal.aborted && /image/i.test(err.message)) return send(brief);
+        if (imageDataUrl && !signal.aborted && /image/i.test(err.message)) return send(blindBrief);
         throw err;
       });
       return { ...normalizePlan(plan, style), model };
@@ -116,7 +119,7 @@ export function normalizePlan(plan, style) {
     .slice(0, MAX_SCENES)
     .map((s) => ({
       duration: clamp(Math.round(Number(s.duration) || LIMITS.maxScene), LIMITS.minScene, LIMITS.maxScene),
-      prompt: String(s.prompt || '').trim(),
+      prompt: String(s.prompt || '').trim().replace(/^STYLE:\s*/i, ''),
       caption_ar: String(s.caption_ar || '').trim(),
     }))
     .filter((s) => s.prompt);

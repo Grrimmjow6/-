@@ -34,6 +34,8 @@ function assertVideoUrl(url) {
 /** Chat completion that must answer with a JSON object. */
 export async function chatJson({ model, messages, temperature = 0.7, maxTokens = 8000, signal }) {
   const body = { model, messages, temperature, max_tokens: maxTokens, reasoning: { effort: 'low' } };
+  // Long thinking on the slow free models can outlast a Vercel function.
+  if (config.engine === 'free') body.reasoning = { enabled: false };
   // Second lock on free mode: OpenRouter itself refuses any endpoint that costs money.
   if (config.engine === 'free') body.provider = { max_price: { prompt: 0, completion: 0 } };
   const res = await request(api('/chat/completions'), { method: 'POST', body: JSON.stringify(body), ...(signal && { signal }) });
