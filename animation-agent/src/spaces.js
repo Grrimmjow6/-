@@ -81,7 +81,11 @@ async function fetchOutput(space, output, signal) {
 export async function generateClip({ prompt, seconds, width, height, image, timeoutMs }) {
   const signal = AbortSignal.timeout(timeoutMs);
   const errors = [];
-  for (const space of VIDEO_SPACES) {
+  for (const space of [...VIDEO_SPACES, ...VIDEO_SPACES]) {
+    if (errors.length === VIDEO_SPACES.length) {
+      if (errors.some((e) => e instanceof QuotaError)) break;
+      await new Promise((r) => setTimeout(r, 4000));
+    }
     try {
       const file = image ? await upload(space, image.buffer, image.mimetype, signal) : null;
       const out = await call(space, space.args({ prompt, seconds, width, height }, file), signal);
@@ -95,20 +99,36 @@ export async function generateClip({ prompt, seconds, width, height, image, time
   if (errors.some((e) => e instanceof QuotaError)) {
     throw new QuotaError(QUOTA_MESSAGE());
   }
-  throw new Error(errors.map((e, i) => `${VIDEO_SPACES[i].name}: ${e.message}`).join(' | '));
+  throw new Error(errors.slice(-VIDEO_SPACES.length).map((e, i) => `${VIDEO_SPACES[i].name}: ${e.message}`).join(' | '));
+}
+
+/** Free Spaces fail now and then for no reason: give them a few chances, except when quota is gone. */
+export async function withRetries(work, { tries = 3, pauseMs = 4000 } = {}) {
+  for (let n = 1; ; n++) {
+    try {
+      return await work();
+    } catch (err) {
+      if (err instanceof QuotaError || n >= tries) throw err;
+      console.error(`attempt ${n} failed: ${err.message}`);
+      await new Promise((r) => setTimeout(r, pauseMs * n));
+    }
+  }
 }
 
 /** One picture from a text, optionally guided by reference pictures (characters, places, a photo). */
 export async function generatePicture({ prompt, references = [], width, height, timeoutMs }) {
   const signal = AbortSignal.timeout(timeoutMs);
-  const files = await Promise.all(references.map((r) => upload(IMAGE_SPACE, r.buffer, r.mimetype, signal)));
   try {
-    const out = await call(
-      IMAGE_SPACE,
-      [prompt, files.map((image) => ({ image, caption: null })), 'Distilled (4 steps)', 0, true, width, height, 4, 1, false],
-      signal,
-    );
-    return await fetchOutput(IMAGE_SPACE, out[0], signal);
+    return await withRetries(async () => {
+      if (signal.aborted) throw new Error('نموذج الرسم مزدحم الآن. حاول المتابعة بعد قليل.');
+      const files = await Promise.all(references.map((r) => upload(IMAGE_SPACE, r.buffer, r.mimetype, signal)));
+      const out = await call(
+        IMAGE_SPACE,
+        [prompt, files.map((image) => ({ image, caption: null })), 'Distilled (4 steps)', 0, true, width, height, 4, 1, false],
+        signal,
+      );
+      return fetchOutput(IMAGE_SPACE, out[0], signal);
+    });
   } catch (err) {
     if (err instanceof QuotaError) throw new QuotaError(QUOTA_MESSAGE());
     throw err;

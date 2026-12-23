@@ -4,7 +4,7 @@ process.env.MOCK = '1';
 process.env.ENGINE = 'free';
 process.env.APP_PASSWORD = 'secret';
 const { createPlan, startProduction, runJob, redoScene, resumeWaiting } = await import('../src/pipeline.js');
-const { parseEvents, QuotaError } = await import('../src/spaces.js');
+const { parseEvents, QuotaError, withRetries } = await import('../src/spaces.js');
 const { normalizePlan } = await import('../src/director.js');
 const { mockImage } = await import('../src/ffmpeg.js');
 const { store } = await import('../src/store.js');
@@ -120,4 +120,12 @@ test('director moves past busy and silent models and cancels the losers', async 
   assert.equal(await firstAnswer(['busy', 'silent', 'fast'], ask, { patienceMs: 20 }), 'plan');
   assert.equal(cancelled, true);
   await assert.rejects(firstAnswer(['busy', 'busy'], ask), /429/);
+});
+
+test('passing failures are retried, a finished quota is not', async () => {
+  let n = 0;
+  assert.equal(await withRetries(async () => { if (++n < 3) throw new Error('x'); return n; }, { pauseMs: 1 }), 3);
+  n = 0;
+  await assert.rejects(withRetries(async () => { n++; throw new QuotaError('q'); }, { pauseMs: 1 }), QuotaError);
+  assert.equal(n, 1);
 });

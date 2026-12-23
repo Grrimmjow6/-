@@ -5,7 +5,7 @@ import { getStyle } from './styles.js';
 const SYSTEM = `You are the director of an AI animation studio. The user gives an idea (often in Arabic, any dialect) and optionally a reference image. You turn it into a shot plan. For every scene an image model first paints the opening frame, then a video model (${LIMITS.label}) animates it with sound.
 
 Rules:
-- "cast": the recurring characters, at most ${MAX_CAST}. "look" is in ENGLISH, 25-45 words, only permanent looks: species or age and build, face, hair, exact clothes, exact colors. No actions, no mood. Minor characters stay out of the cast.
+- "cast": the recurring characters, at most ${MAX_CAST}. "look" is in ENGLISH, 25-45 words, only permanent looks that stay true in every scene (no injuries, bandages or held objects): species or age and build, face, hair, exact clothes, exact colors. No actions, no mood. Minor characters stay out of the cast.
 - "scenes": exactly the requested number. Each scene lists in "cast" the ids of the characters visible in it, and in "place" a short id of its location; reuse the same place id whenever the story is in the same location.
 - "still": ENGLISH, 25-45 words: the opening frame as a photograph would show it: who is where, pose, setting details, framing, lighting.
 - "action": ENGLISH, 30-60 words: what moves during the scene, one clear action, plus one camera move and the sounds heard.

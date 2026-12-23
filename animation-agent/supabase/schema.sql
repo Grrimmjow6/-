@@ -63,3 +63,10 @@ create policy "app server" on public.characters for all to authenticated
   with check ((select auth.jwt() -> 'app_metadata' ->> 'role') = 'app_server');
 
 create index if not exists jobs_status_idx on public.jobs (status, updated_at);
+
+-- Optional: every hour, go on with a video that stopped because the free quota ran out.
+-- Put your own site's address in, then run these lines once.
+-- create extension if not exists pg_cron;
+-- create extension if not exists pg_net;
+-- select cron.schedule('resume-waiting-videos', '7 * * * *',
+--   $$select net.http_post(url := 'https://YOUR-SITE.vercel.app/api/cron', timeout_milliseconds := 20000)$$);
