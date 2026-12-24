@@ -7,11 +7,11 @@ export type Sfx = [number, "whoosh" | "pop" | "marker" | "stamp" | "boom" | "cou
 
 export const G = { has: "#3C8D2F", qat: "#1F5FA8", lime: "#8DC63F" };
 
-const H: React.FC<{ children: React.ReactNode; size?: number; color?: string; style?: React.CSSProperties }> = ({ children, size = 96, color = C.ink, style }) => (
+export const H: React.FC<{ children: React.ReactNode; size?: number; color?: string; style?: React.CSSProperties }> = ({ children, size = 96, color = C.ink, style }) => (
   <div style={{ fontFamily: F.ui, fontWeight: 800, fontSize: size, color, lineHeight: 1.3, direction: "rtl", ...style }}>{children}</div>
 );
 
-const Pop: React.FC<{ at: number; children: React.ReactNode; style?: React.CSSProperties; from?: number }> = ({ at, children, style, from = 0.6 }) => {
+export const Pop: React.FC<{ at: number; children: React.ReactNode; style?: React.CSSProperties; from?: number }> = ({ at, children, style, from = 0.6 }) => {
   const p = useIn(at, 12, 180);
   const t = useT();
   if (t < at - 0.05) return null;
@@ -19,14 +19,14 @@ const Pop: React.FC<{ at: number; children: React.ReactNode; style?: React.CSSPr
 };
 
 /** Seal used through the episode: ok = documented, claim = no source, open = unsettled. */
-type SealKind = "ok" | "claim" | "open";
-const SEAL: Record<SealKind, [string, string]> = { ok: ["✓ موثّق", C.teal], claim: ["⚠ ادعاء بلا مصدر", C.red], open: ["؟ ما حسمته المصادر", C.gold] };
+export type SealKind = "ok" | "claim" | "open";
+export const SEAL: Record<SealKind, [string, string]> = { ok: ["✓ موثّق", C.teal], claim: ["⚠ ادعاء بلا مصدر", C.red], open: ["؟ ما حسمته المصادر", C.gold] };
 export const Seal: React.FC<{ at: number; k: SealKind; x: number; y: number; size?: number; rot?: number }> = ({ at, k, x, y, size = 64, rot = -7 }) => (
   <Stamp at={at} text={SEAL[k][0]} x={x} y={y} size={size} color={SEAL[k][1]} rot={rot} />
 );
 
 /** Source caption under a document. */
-const Src: React.FC<{ children: React.ReactNode; dir?: "rtl" | "ltr" }> = ({ children, dir = "rtl" }) => (
+export const Src: React.FC<{ children: React.ReactNode; dir?: "rtl" | "ltr" }> = ({ children, dir = "rtl" }) => (
   <div style={{ fontFamily: F.ui, fontWeight: 700, fontSize: 26, color: C.mute, marginTop: 10, direction: dir, textAlign: "center" }}>{children}</div>
 );
 
@@ -55,7 +55,7 @@ const Team: React.FC<{ at: number; name: string; color: string; emoji: string }>
 };
 
 /** Parchment card for classical Arabic quotes. */
-const Parchment: React.FC<{ at: number; title: string; sub: string; children: React.ReactNode; w?: number; x?: number; y?: number }> = ({ at, title, sub, children, w = 1300, x = 310, y = 190 }) => (
+export const Parchment: React.FC<{ at: number; title: string; sub: string; children: React.ReactNode; w?: number; x?: number; y?: number }> = ({ at, title, sub, children, w = 1300, x = 310, y = 190 }) => (
   <Card at={at} x={x} y={y} w={w} rot={-0.8} pad={60} bg="#F7EEDB" style={{ border: `3px solid ${C.gold}` }}>
     <div style={{ direction: "rtl", textAlign: "center" }}>
       <div style={{ fontFamily: F.kufi, fontWeight: 700, fontSize: 46, color: C.ink }}>{title}</div>
@@ -66,7 +66,7 @@ const Parchment: React.FC<{ at: number; title: string; sub: string; children: Re
 );
 
 /** Photo sticker that drops in. */
-const PhotoCard: React.FC<{ at: number; src: string; x: number; y: number; w: number; h: number; rot?: number; from?: "up" | "down" | "left" | "right" | "pop" }> = ({ at, src, x, y, w, h, rot = 2, from = "up" }) => (
+export const PhotoCard: React.FC<{ at: number; src: string; x: number; y: number; w: number; h: number; rot?: number; from?: "up" | "down" | "left" | "right" | "pop" }> = ({ at, src, x, y, w, h, rot = 2, from = "up" }) => (
   <Card at={at} x={x} y={y} w={w} h={h} rot={rot} pad={12} from={from}><Photo src={src} at={at} /></Card>
 );
 
@@ -82,7 +82,7 @@ const Post: React.FC<{ at: number; x: number; rot: number; src: string; text: st
   </Card>
 );
 
-const Tag: React.FC<{ at: number; text: string; x: number; y: number; bg?: string; size?: number; rot?: number }> = ({ at, text, x, y, bg = C.ink, size = 44, rot = -3 }) => {
+export const Tag: React.FC<{ at: number; text: string; x: number; y: number; bg?: string; size?: number; rot?: number }> = ({ at, text, x, y, bg = C.ink, size = 44, rot = -3 }) => {
   const p = useIn(at, 11, 200);
   const t = useT();
   if (t < at - 0.05) return null;
@@ -90,12 +90,12 @@ const Tag: React.FC<{ at: number; text: string; x: number; y: number; bg?: strin
 };
 
 /** Source credit for real footage. */
-const Credit: React.FC<{ children: React.ReactNode; light?: boolean }> = ({ children, light }) => (
+export const Credit: React.FC<{ children: React.ReactNode; light?: boolean }> = ({ children, light }) => (
   <div style={{ fontFamily: F.ui, fontWeight: 700, fontSize: 22, color: light ? "rgba(255,255,255,.85)" : C.mute, marginTop: 8, direction: "rtl", textAlign: "center", whiteSpace: "nowrap" }}>{children}</div>
 );
 
 /** Real clip in a card; starts playing at `at`, loops if the beat is longer than the clip. */
-const Vid: React.FC<{ at: number; src: string; len: number; x: number; y: number; w: number; ih: number; rot?: number; credit: string; from?: "up" | "down" | "left" | "right" | "pop" }> = ({ at, src, len, x, y, w, ih, rot = 0, credit, from = "up" }) => {
+export const Vid: React.FC<{ at: number; src: string; len: number; x: number; y: number; w: number; ih: number; rot?: number; credit: string; from?: "up" | "down" | "left" | "right" | "pop" }> = ({ at, src, len, x, y, w, ih, rot = 0, credit, from = "up" }) => {
   const { fps } = useVideoConfig();
   return (
     <Card at={at} x={x} y={y} w={w} rot={rot} pad={10} from={from}>
@@ -110,7 +110,7 @@ const Vid: React.FC<{ at: number; src: string; len: number; x: number; y: number
 };
 
 /** Vertical clip full-frame: blurred copy behind, sharp copy centred. */
-const VFull: React.FC<{ at: number; src: string; len: number; credit: string }> = ({ at, src, len, credit }) => {
+export const VFull: React.FC<{ at: number; src: string; len: number; credit: string }> = ({ at, src, len, credit }) => {
   const { fps } = useVideoConfig();
   const t = useT();
   const z = 1 + (t - at) * 0.012;
@@ -389,7 +389,7 @@ export const S03: React.FC = () => {
 export const S03sfx: Sfx[] = [[0.1, "whoosh"], [1.5, "boom", 0.9], [3.05, "whoosh"], [5.0, "pop"], [6.8, "pop"], [10.3, "pop", 0.3], [11.8, "stamp", 0.8], [12.95, "whoosh"], [14.5, "stamp", 0.8], [17.3, "marker"], [21.8, "whoosh"], [26.8, "marker"], [29.2, "marker"], [29.3, "pop"], [32.1, "marker"], [32.2, "pop"], [34.3, "pop"], [35.0, "pop"], [35.6, "pop"], [36.0, "stamp", 0.7], [36.5, "whoosh"], [39.8, "pop"], [42.3, "pop", 0.3]];
 
 /* ───────────────────────── 04 · Hajar, the big house ───────────────────────── */
-const Place: React.FC<{ at: number; name: string; col?: string }> = ({ at, name, col = C.ink }) => (
+export const Place: React.FC<{ at: number; name: string; col?: string }> = ({ at, name, col = C.ink }) => (
   <Pop at={at}><div style={{ background: col, color: C.white, fontFamily: F.kufi, fontWeight: 700, fontSize: 64, padding: "8px 40px", borderRadius: 18, margin: "0 16px", boxShadow: "0 12px 24px rgba(0,0,0,.18)" }}>{name}</div></Pop>
 );
 export const S04: React.FC = () => {

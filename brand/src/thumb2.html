@@ -1,0 +1,39 @@
+<html><head><meta charset="utf-8"><style>
+@font-face{font-family:K;src:url(ReemKufi-VF.ttf);font-weight:400 700}
+@font-face{font-family:T;src:url(Tajawal-ExtraBold.ttf);font-weight:800}
+body{margin:0;overflow:hidden;position:relative;direction:rtl;font-family:T}
+.g{position:absolute;inset:0;background:#3C8D2F;clip-path:polygon(52% 0,100% 0,100% 100%,44% 100%)}
+.b{position:absolute;inset:0;background:#1F5FA8;clip-path:polygon(0 0,52% 0,44% 100%,0 100%)}
+.grain{position:absolute;inset:0;opacity:.18;mix-blend-mode:multiply;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23n)'/%3E%3C/svg%3E")}
+.circ{position:absolute;border-radius:50%;overflow:hidden;border:14px solid #FFFDF8;box-shadow:0 30px 60px rgba(0,0,0,.35)}
+.circ img{width:100%;height:100%;object-fit:cover}
+.w{position:absolute;color:#FFFDF8;font-weight:800;text-shadow:0 8px 24px rgba(0,0,0,.25);white-space:nowrap}
+.k{font-family:K;font-weight:700}
+.pill{position:absolute;background:#17171A;color:#FFFDF8;border-radius:18px;font-weight:800;white-space:nowrap;box-shadow:0 12px 24px rgba(0,0,0,.25)}
+.logo{position:absolute}
+</style></head><body>
+<div class="g"></div><div class="b"></div><div class="grain"></div>
+<div id="stage"></div>
+<script>
+const P=new URLSearchParams(location.search), mode=P.get('m')||'thumb', part=P.get('p')||'';
+const s=document.getElementById('stage');
+if(mode==='thumb'){document.body.style.width='1280px';document.body.style.height='720px';
+s.innerHTML=`
+<div class="w" style="right:40px;top:130px;font-size:118px">حساوي؟</div>
+<div class="w" style="left:30px;top:410px;font-size:118px">قطيفي؟</div>
+<div class="circ" style="left:505px;top:215px;width:270px;height:270px"><img src="lime_pile.jpg"></div>
+<div class="pill" style="left:510px;top:515px;font-size:42px;padding:4px 30px 10px;transform:rotate(-3deg)">📜 بالمصادر</div>
+<div style="position:absolute;left:585px;top:75px;font-size:100px;transform:rotate(-8deg)">⚖️</div>
+<img class="logo" src="logo.png" style="right:60px;bottom:40px;height:90px;filter:brightness(0) invert(1)">`;}
+else{document.body.style.width='1080px';document.body.style.height='1920px';
+document.querySelector('.g').style.clipPath='polygon(0 0,100% 0,100% 46%,0 54%)';
+document.querySelector('.b').style.clipPath='polygon(0 54%,100% 46%,100% 100%,0 100%)';
+s.innerHTML=`
+<img class="logo" src="logo.png" style="left:50%;transform:translateX(-50%);top:110px;height:150px;filter:brightness(0) invert(1)">
+<div class="w" style="width:100%;text-align:center;top:360px;font-size:190px">حساوي؟</div>
+<div class="circ" style="left:240px;top:640px;width:600px;height:600px"><img src="lime_pile.jpg"></div>
+<div style="position:absolute;left:660px;top:560px;font-size:170px;transform:rotate(10deg)">⚖️</div>
+<div class="pill" style="left:50%;transform:translateX(-50%) rotate(-3deg);top:1200px;font-size:60px;padding:6px 40px 14px">📜 بالمصادر</div>
+<div class="w" style="width:100%;text-align:center;top:1330px;font-size:190px">قطيفي؟</div>
+${part?`<div class="pill" style="left:50%;transform:translateX(-50%);top:1600px;font-size:76px;padding:8px 50px 16px;background:#FFFDF8;color:#17171A">${part}</div>`:''}`;}
+</script></body></html>
