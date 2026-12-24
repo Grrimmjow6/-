@@ -14,12 +14,13 @@ const { config } = await import('../src/config.js');
 test('a job runs in resumable steps and finished scenes are not redone', async () => {
   const { id } = await createPlan({ idea: 'قطة', totalSeconds: 10, sceneCount: 2 });
   await startProduction(id);
-  // One step per invocation, as on Vercel: character, then frame and clip of each scene, then join.
+  // One step per invocation, as on Vercel: character, then every frame, then every clip, then join.
   let job;
   for (let i = 0; i < 3; i++) job = await runJob(id, { budget: 0 });
-  assert.ok(job.plan.cast[0].ref && job.plan.scenes[0].frame);
+  assert.ok(job.plan.cast[0].ref && job.plan.scenes.every((s) => s.frame && s.status === 'pending'));
+  job = await runJob(id, { budget: 0 });
   assert.deepEqual(job.plan.scenes.map((s) => s.status), ['done', 'pending']);
-  for (let i = 0; i < 2; i++) job = await runJob(id, { budget: 0 });
+  job = await runJob(id, { budget: 0 });
   assert.equal(job.status, 'generating');
   job = await runJob(id, { budget: 0 });
   assert.equal(job.status, 'done');
@@ -166,4 +167,58 @@ test('camera scenes, own clips and own pictures', async () => {
 test('mixed motion animates only some scenes', async () => {
   const { plan } = await createPlan({ idea: 'x', totalSeconds: 60, sceneCount: 6, motion: 'mix' });
   assert.deepEqual(plan.scenes.map((s) => s.motion), ['ai', 'camera', 'camera', 'ai', 'camera', 'camera']);
+});
+
+test('a character that a scene mentions is always in its cast', () => {
+  const plan = normalizePlan({
+    cast: [{ id: 'S', name: 'Sara', look: 'red scarf' }, { id: 'H', name: 'Hawk', look: 'brown' }],
+    scenes: [
+      { duration: 5, cast: ['S'], still: "Sara holds a small hawk's wing", action: 'she smiles' },
+      { duration: 5, cast: ['S'], still: 'Sara alone', action: 'she looks at the hawks' },
+    ],
+  }, { style: { prompt: 'anime' }, count: 2, total: 10 });
+  assert.deepEqual(plan.scenes.map((s) => s.cast), [['S', 'H'], ['S']]);
+  assert.match(plan.scenes[0].prompt, /Hawk: brown/);
+});
+
+test('every picture is painted before the first clip', async () => {
+  const { id } = await createPlan({ idea: 'x', totalSeconds: 9, sceneCount: 3 });
+  await startProduction(id);
+  const job = await runJob(id, { budget: Infinity });
+  assert.equal(job.status, 'done');
+  const msgs = job.log.map((l) => l.msg);
+  const lastPicture = msgs.findLastIndex((m) => m.startsWith('رسم'));
+  assert.ok(lastPicture > 0 && lastPicture < msgs.findIndex((m) => m.startsWith('تحريك')));
+});
+
+test('when the quota is too small for a picture, clips that still fit are made', async (t) => {
+  const { id } = await createPlan({ idea: 'x', totalSeconds: 6, sceneCount: 2 });
+  await startProduction(id);
+  for (let i = 0; i < 2; i++) await runJob(id, { budget: 0 }); // character and the first frame
+  const clip = await mockClip({ seconds: 3, width: 320, height: 180 });
+  const refused = `data:${JSON.stringify({ msg: 'process_completed', success: false, output: { error: 'You have exceeded your free ZeroGPU quota (142s requested vs. 136s left). Try again in 23:00:00' } })}`;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const { origin, pathname } = new URL(url);
+    const json = (x) => new Response(JSON.stringify(x));
+    if (pathname === '/config') return json({ dependencies: ['infer', 'generate_video'].map((api_name, n) => ({ api_name, id: n })) });
+    if (pathname.endsWith('/upload')) return json(['p.jpg']);
+    if (pathname.endsWith('/join')) return json({});
+    if (pathname.endsWith('/data')) {
+      return new Response(origin.includes('flux') ? refused
+        : `data:${JSON.stringify({ msg: 'process_completed', success: true, output: { data: [{ url: `${origin}/v.mp4` }] } })}`);
+    }
+    return new Response(clip);
+  });
+  const { mock, hfToken } = config;
+  Object.assign(config, { mock: false, hfToken: 'x' });
+  try {
+    const job = await runJob(id, { budget: Infinity });
+    assert.equal(job.status, 'waiting');
+    assert.deepEqual(job.plan.scenes.map((s) => s.status), ['done', 'pending']);
+    assert.match(job.errorDetail, /142s requested/);
+    assert.ok(job.retryAt > Date.now() + 22 * 3600_000);
+    assert.equal(job.paused, null);
+  } finally {
+    Object.assign(config, { mock, hfToken });
+  }
 });

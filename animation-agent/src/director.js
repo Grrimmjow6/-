@@ -152,7 +152,11 @@ export function normalizePlan(plan, { style, count = 1, total, saved = [], hasIm
     .slice(0, MAX_SCENES)
     .filter((s) => text(s?.action) || text(s?.prompt))
     .map((s) => {
-      const here = cast.filter((c) => Array.isArray(s.cast) && s.cast.map(text).includes(c.id));
+      // Models sometimes forget to list a character that the scene does mention. It would then be
+      // drawn from imagination, as a second, different one.
+      const words = `${text(s.still)} ${text(s.action || s.prompt)}`.toLowerCase().split(/[^\p{L}\p{N}]+/u).join(' ');
+      const here = cast.filter((c) => (Array.isArray(s.cast) && s.cast.map(text).includes(c.id))
+        || (c.id !== 'photo' && ` ${words} `.includes(` ${c.name.toLowerCase()} `)));
       return {
         duration: clamp(Math.round(Number(s.duration) || LIMITS.maxScene), LIMITS.minScene, LIMITS.maxScene),
         cast: here.map((c) => c.id),

@@ -230,9 +230,9 @@ export async function runJob(id, { onUpdate = async () => {}, budget = RUN_BUDGE
       } catch (err) {
         job.status = err instanceof QuotaError && config.hfToken ? 'waiting' : 'failed';
         job.error = err.message;
-        job.errorDetail = err.detail || job.clipsPaused?.detail || null;
+        job.errorDetail = err.detail || null;
         job.retryAt = err.retryAt || null;
-        job.clipsPaused = null;
+        job.paused = null;
         job.plan.scenes.forEach((s) => s.status === 'generating' && (s.status = 'pending'));
         log(job, `توقف: ${err.message}`);
       }
@@ -262,8 +262,10 @@ async function paint(job, name, { prompt, references = [], ...size }) {
 }
 
 /**
- * Do the next missing piece of work: restyle the photo, draw each character once, then for every
- * scene paint its opening frame from those drawings and animate it, and at the end join.
+ * Do the next missing piece of work: restyle the photo, draw each character once, paint the
+ * opening frame of every scene from those drawings, then animate them, and at the end join.
+ * Pictures come first because they reserve the most quota (142 s, a clip about 112 s) but use
+ * almost none: once a few clips are made, a picture would be refused while a clip still fits.
  * One thing at a time: a clip reserves over half of the free daily quota while it runs
  * (it is charged much less), so a second one next to it would be refused.
  */
@@ -285,33 +287,35 @@ async function step(job, save) {
   const savedCast = (plan.cast || []).some((c) => c.ref);
   const needsFrame = (s, i) => open(s) && !s.source && !s.frame && !startsFromPhoto(job, i)
     && (painted || (s.motion || 'ai') !== 'ai' || (savedCast && i === 0));
-  if (scenes.some(needsFrame) && (await drawCast(job, scenes.filter(needsFrame), save))) return;
-
-  // No GPU needed: a camera move on a picture that is ready, or the user's own clip.
-  const light = (s, i) => open(s) && (s.source || (s.motion === 'camera' && !needsFrame(s, i)));
-  if (job.clipsPaused) {
-    // Too little quota left for a clip can still be enough for pictures: use it up.
-    const ready = scenes.findIndex(light);
-    if (ready >= 0) return renderScene(job, ready, painted, save);
-    const i = scenes.findIndex(needsFrame);
-    if (i < 0) throw new QuotaError(job.clipsPaused.message, job.clipsPaused.retryAt, job.clipsPaused.detail);
-    return paintFrame(job, i, save);
-  }
-
-  const blocked = (s, i) => (s.motion === 'mine' && !s.source && !needsFrame(s, i))
-    || (!painted && i > 0 && (s.motion || 'ai') === 'ai' && !s.frame && open(scenes[i - 1])); // goes on from the scene before
-  const i = scenes.findIndex((s, n) => open(s) && !blocked(s, n));
-  if (i >= 0) {
-    if (needsFrame(scenes[i], i)) return paintFrame(job, i, save);
+  // When the quota refuses one kind of work, the other kind may still fit in what is left.
+  const paused = (job.paused ||= {});
+  const unlessPaused = async (kind, work) => {
     try {
-      return await renderScene(job, i, painted, save);
+      await work();
     } catch (err) {
       if (!(err instanceof QuotaError)) throw err;
-      scenes[i].status = 'pending';
-      job.clipsPaused = { message: err.message, retryAt: err.retryAt, detail: err.detail };
-      return;
+      scenes.forEach((s) => s.status === 'generating' && (s.status = 'pending'));
+      paused[kind] = { message: err.message, retryAt: err.retryAt, detail: err.detail };
     }
+  };
+
+  const unpainted = scenes.findIndex(needsFrame);
+  if (unpainted >= 0 && !paused.pictures) {
+    return unlessPaused('pictures', async () => {
+      if (!(await drawCast(job, scenes.filter(needsFrame), save))) await paintFrame(job, unpainted, save);
+    });
   }
+  const canRender = (s, i) => {
+    if (!open(s) || needsFrame(s, i)) return false;
+    if (s.source || s.motion === 'camera') return true; // needs no GPU
+    if (s.motion === 'mine' || paused.clips) return false;
+    return painted || i === 0 || !!s.frame || !open(scenes[i - 1]); // else it goes on from the scene before
+  };
+  const next = scenes.findIndex(canRender);
+  if (next >= 0) return unlessPaused('clips', () => renderScene(job, next, painted, save));
+  const stop = paused.clips || paused.pictures;
+  if (stop) throw new QuotaError(stop.message, stop.retryAt, stop.detail);
+
   const missing = scenes.flatMap((s, n) => (open(s) && s.motion === 'mine' && !s.source ? [n + 1] : []));
   if (missing.length) {
     job.status = 'media';
@@ -372,7 +376,7 @@ async function paintFrame(job, i, save) {
     `${style}.`,
     `A single full-frame film still, not a collage: ${scene.still || `the opening frame of this shot: ${scene.prompt}`}`,
     ...cast.map((c, n) => `${c.name} is the character in image ${n + 1}${c.look ? ` (${c.look})` : ''}. Keep the same face, hair, clothes, colors and proportions as in image ${n + 1}, but take the pose, size and background from the description.`),
-    ...(placeFrame ? [`Image ${cast.length + 1} shows the same location earlier in the film: keep its scenery, colors and light, but use the new framing and poses described here.`] : []),
+    ...(placeFrame ? [`Image ${cast.length + 1} shows the same location earlier in the film: keep only its scenery, colors and light. The people and animals in it are the same characters at an earlier moment, not extra ones: do not copy them from it.`] : []),
     cast.length ? `There are exactly ${cast.length} main characters in the whole picture: ${cast.map((c) => c.name).join(' and ')}. Any other word for them in the description means the same one. Never draw a character twice.` : '',
     'No text, no watermark, no borders.',
   ].join(' ');
