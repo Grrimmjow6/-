@@ -493,7 +493,7 @@ export const S05: React.FC = () => {
         </Card>
       </Beat>
       <Beat from={38.6} to={43.3}>
-        <AbsoluteFill><Photo src="img/kabsa.jpg" at={38.6} zoom={0.1} /></AbsoluteFill>
+        <AbsoluteFill><Photo src="img/kabsa_red.jpg" at={38.6} zoom={0.1} origin="45% 45%" /></AbsoluteFill>
         <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(0,0,0,.55) 0%, rgba(0,0,0,0) 40%)" }} />
         <div style={{ position: "absolute", top: 60, width: "100%", textAlign: "center" }}>
           <Line text="والنتيجة الأكيدة الوحيدة؟" at={38.7} size={80} color={C.white} />
