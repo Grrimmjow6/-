@@ -1,9 +1,9 @@
 // Episode 2: "اللومي… حساوي ولا قطيفي؟" — scenes timed to Sultan's voice (section-local seconds).
 import React from "react";
-import { AbsoluteFill, Img, interpolate, staticFile } from "remotion";
+import { AbsoluteFill, Img, interpolate, Loop, OffthreadVideo, Sequence, staticFile, useVideoConfig } from "remotion";
 import { C, F, Beat, Card, Center, Line, Mark, Photo, Stamp, Chip, Count, useIn, useT, ramp, Reply } from "./kit";
 
-export type Sfx = [number, "whoosh" | "pop" | "marker" | "stamp" | "boom" | "counter", number?];
+export type Sfx = [number, "whoosh" | "pop" | "marker" | "stamp" | "boom" | "counter" | "slide" | "page" | "riser" | "slice" | "sting", number?];
 
 export const G = { has: "#3C8D2F", qat: "#1F5FA8", lime: "#8DC63F" };
 
@@ -89,6 +89,44 @@ const Tag: React.FC<{ at: number; text: string; x: number; y: number; bg?: strin
   return <div style={{ position: "absolute", left: x, top: y, transform: `translate(-50%,-50%) rotate(${rot}deg) scale(${0.5 + 0.5 * p})`, opacity: Math.min(1, p * 1.6), background: bg, color: C.white, fontFamily: F.ui, fontWeight: 800, fontSize: size, padding: "8px 26px", borderRadius: 14, whiteSpace: "nowrap", direction: "rtl", boxShadow: "0 12px 26px rgba(0,0,0,.2)" }}>{text}</div>;
 };
 
+/** Source credit for real footage. */
+const Credit: React.FC<{ children: React.ReactNode; light?: boolean }> = ({ children, light }) => (
+  <div style={{ fontFamily: F.ui, fontWeight: 700, fontSize: 22, color: light ? "rgba(255,255,255,.85)" : C.mute, marginTop: 8, direction: "rtl", textAlign: "center", whiteSpace: "nowrap" }}>{children}</div>
+);
+
+/** Real clip in a card; starts playing at `at`, loops if the beat is longer than the clip. */
+const Vid: React.FC<{ at: number; src: string; len: number; x: number; y: number; w: number; ih: number; rot?: number; credit: string; from?: "up" | "down" | "left" | "right" | "pop" }> = ({ at, src, len, x, y, w, ih, rot = 0, credit, from = "up" }) => {
+  const { fps } = useVideoConfig();
+  return (
+    <Card at={at} x={x} y={y} w={w} rot={rot} pad={10} from={from}>
+      <div style={{ width: "100%", height: ih, borderRadius: 12, overflow: "hidden", background: "#000" }}>
+        <Sequence from={Math.round(at * fps)} layout="none"><Loop durationInFrames={Math.floor(len * fps)} layout="none">
+          <OffthreadVideo src={staticFile(src)} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        </Loop></Sequence>
+      </div>
+      <Credit>{credit}</Credit>
+    </Card>
+  );
+};
+
+/** Vertical clip full-frame: blurred copy behind, sharp copy centred. */
+const VFull: React.FC<{ at: number; src: string; len: number; credit: string }> = ({ at, src, len, credit }) => {
+  const { fps } = useVideoConfig();
+  const t = useT();
+  const z = 1 + (t - at) * 0.012;
+  return (
+    <AbsoluteFill style={{ background: "#000" }}>
+      <Sequence from={Math.round(at * fps)} layout="none"><Loop durationInFrames={Math.floor(len * fps)} layout="none">
+        <AbsoluteFill style={{ transform: "scale(1.25)", filter: "blur(38px) brightness(.5) saturate(1.2)" }}><OffthreadVideo src={staticFile(src)} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} /></AbsoluteFill>
+        <div style={{ position: "absolute", left: "50%", top: 0, width: 608, height: 1080, transform: `translateX(-50%) scale(${z})`, boxShadow: "0 0 80px rgba(0,0,0,.6)" }}>
+          <OffthreadVideo src={staticFile(src)} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        </div>
+      </Loop></Sequence>
+      <div style={{ position: "absolute", left: 40, top: 36 }}><Credit light>{credit}</Credit></div>
+    </AbsoluteFill>
+  );
+};
+
 /* ───────────────────────── 00 · Opening ───────────────────────── */
 export const S00: React.FC = () => {
   const t = useT();
@@ -96,7 +134,7 @@ export const S00: React.FC = () => {
   return (
     <>
       <Beat from={0} to={5.1}>
-        <AbsoluteFill><Photo src="img/pile2.jpg" at={0} zoom={0.18} origin="50% 40%" /></AbsoluteFill>
+        <VFull at={0} src="tt/c_qatfarm.mp4" len={12} credit="تيك توك · ⁦@dr.sheef⁩" />
         <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(0,0,0,.05) 30%, rgba(0,0,0,.65) 100%)" }} />
         <div style={{ position: "absolute", bottom: 120, width: "100%", textAlign: "center" }}>
           <Line text="هاللومية الصغيرة…" at={0.1} size={100} color={C.white} />
@@ -107,10 +145,10 @@ export const S00: React.FC = () => {
       <Beat from={5.1} to={9.8}>
         <div style={{ position: "absolute", right: 0, top: 0, width: "50%", height: "100%", background: G.has }} />
         <div style={{ position: "absolute", left: 0, top: 0, width: "50%", height: "100%", background: G.qat }} />
-        <div style={{ position: "absolute", right: 0, width: "50%", top: 250, textAlign: "center" }}><Pop at={5.3}><H size={70} color={C.white}>الحساوية يقولون:</H><H size={150} color={C.white}>حساوي 💚</H></Pop></div>
-        <div style={{ position: "absolute", left: 0, width: "50%", top: 250, textAlign: "center" }}><Pop at={7.4}><H size={70} color={C.white}>القطافة يقولون:</H><H size={150} color={C.white}>قطيفي 💙</H></Pop></div>
-        <Reply at={6.4} x={1090} y={720} w={640} name="user" text="حساوي وغصبٍ عنكم 💚" rot={-2} />
-        <Reply at={8.4} x={170} y={720} w={640} name="user" text="القطيفي هو الأصل والباقي تقليد" rot={2} />
+        <div style={{ position: "absolute", right: 0, width: "50%", top: 80, textAlign: "center" }}><Pop at={5.3}><H size={70} color={C.white}>الحساوية يقولون:</H><H size={150} color={C.white}>حساوي 💚</H></Pop></div>
+        <div style={{ position: "absolute", left: 0, width: "50%", top: 80, textAlign: "center" }}><Pop at={7.4}><H size={70} color={C.white}>القطافة يقولون:</H><H size={150} color={C.white}>قطيفي 💙</H></Pop></div>
+        <Vid at={6.0} src="tt/c_hasfest.mp4" len={7} x={1283} y={420} w={313} ih={520} rot={-2} credit="⁦@thebanker.reviews⁩" />
+        <Vid at={8.0} src="tt/c_qatawjan.mp4" len={7} x={323} y={420} w={313} ih={520} rot={2} credit="⁦@h7awj⁩" />
       </Beat>
       <Beat from={9.8} to={13.4}>
         <AbsoluteFill><Photo src="img/library.jpg" at={9.8} zoom={0.1} /></AbsoluteFill>
@@ -131,7 +169,7 @@ export const S00: React.FC = () => {
     </>
   );
 };
-export const S00sfx: Sfx[] = [[0.05, "whoosh"], [1.9, "pop", 0.3], [3.6, "boom", 0.9], [5.15, "whoosh"], [5.3, "pop"], [6.4, "pop"], [7.4, "pop"], [8.4, "pop"], [9.85, "whoosh"], [12.4, "boom", 0.6], [13.45, "whoosh", 0.4], [15.2, "marker"], [15.5, "stamp", 0.8], [17.3, "stamp", 0.8], [19.2, "stamp", 0.8]];
+export const S00sfx: Sfx[] = [[0.05, "whoosh"], [1.9, "pop", 0.3], [3.6, "boom", 0.9], [5.15, "whoosh"], [5.3, "pop"], [6.0, "slide", 0.6], [7.4, "pop"], [8.0, "slide", 0.6], [9.85, "whoosh"], [12.4, "boom", 0.6], [13.45, "whoosh", 0.4], [15.2, "marker"], [15.5, "stamp", 0.8], [17.3, "stamp", 0.8], [19.2, "stamp", 0.8], [19.0, "riser", 0.5]];
 
 export const Title: React.FC = () => {
   const p = useIn(0.05, 12, 120);
@@ -149,7 +187,7 @@ export const Title: React.FC = () => {
     </AbsoluteFill>
   );
 };
-export const TitleSfx: Sfx[] = [[0.05, "boom", 0.9], [0.5, "marker"]];
+export const TitleSfx: Sfx[] = [[0.0, "sting", 1.1]];
 
 /* ───────────────────────── 01 · Team Hasawi ───────────────────────── */
 export const S01: React.FC = () => {
@@ -159,7 +197,7 @@ export const S01: React.FC = () => {
       <Team at={0.05} name="فريق الحساوي" color={G.has} emoji="💚" />
       <Beat from={1.7} to={13.1}>
         <Chip n="١" label="الواقع اليوم" />
-        <PhotoCard at={1.9} src="img/pile1.jpg" x={1080} y={200} w={720} h={540} rot={3} />
+        <Vid at={1.9} src="tt/c_ahsafarm.mp4" len={14} x={1080} y={200} w={740} ih={402} rot={3} credit="مزرعة لومي في الأحساء · تيك توك ⁦@saudi_farms⁩" />
         <div style={{ position: "absolute", right: 880, left: 90, top: 250 }}>
           <Pop at={3.8}><H size={52} color={C.mute}>وهذي ما فيها نقاش:</H></Pop>
           <Line text="الأحساء اليوم" at={5.4} size={92} />
@@ -177,6 +215,7 @@ export const S01: React.FC = () => {
           <Pop at={25.4}><H size={46} color={C.mute} style={{ marginTop: 10 }}>«مهرجان الليمون الحساوي»</H></Pop>
           <div style={{ position: "relative", height: 90 }}><Tag at={27.3} text="أول نسخة: ٢٠٢٤" x={600} y={60} bg={C.ink} size={44} rot={2} /></div>
         </div>
+        <Vid at={21.9} src="tt/c_fest1.mp4" len={10} x={430} y={100} w={330} ih={560} rot={-3} from="left" credit="المهرجان · ⁦@thebanker.reviews⁩" />
         <Seal at={28.9} k="ok" x={460} y={930} size={60} />
       </Beat>
       <Beat from={30.2} to={41.5}>
@@ -225,7 +264,7 @@ export const S01: React.FC = () => {
     </>
   );
 };
-export const S01sfx: Sfx[] = [[0.05, "whoosh"], [1.9, "whoosh", 0.4], [3.8, "pop"], [6.5, "marker"], [11.9, "pop"], [13.2, "whoosh"], [15.2, "marker", 0.3], [15.3, "pop"], [19.1, "pop"], [19.3, "counter", 0.5], [21.9, "pop"], [23.3, "marker"], [27.3, "pop"], [28.9, "stamp", 0.8], [30.3, "whoosh"], [32.6, "whoosh", 0.4], [37.3, "pop"], [39.3, "marker"], [40.9, "stamp", 0.7], [41.6, "whoosh"], [42.8, "pop"], [49.6, "marker"], [50.6, "stamp", 0.8], [51.3, "whoosh"], [53.1, "pop"], [60.5, "pop"], [61.6, "marker"], [62.6, "marker"], [64.8, "pop"], [65.9, "pop"], [69.4, "stamp", 0.9]];
+export const S01sfx: Sfx[] = [[0.05, "whoosh"], [1.9, "slide", 0.6], [3.8, "pop"], [6.5, "marker"], [11.9, "pop"], [13.2, "whoosh"], [15.2, "marker", 0.3], [15.3, "pop"], [19.1, "pop"], [19.3, "counter", 0.5], [21.9, "slide", 0.6], [23.3, "marker"], [27.3, "pop"], [28.9, "stamp", 0.8], [30.3, "whoosh"], [32.6, "page", 0.6], [37.3, "slide", 0.5], [39.3, "marker"], [40.9, "stamp", 0.7], [41.6, "whoosh"], [42.8, "page", 0.6], [49.6, "marker"], [50.6, "stamp", 0.8], [51.3, "whoosh"], [53.1, "pop"], [60.5, "pop"], [61.6, "marker"], [62.6, "marker"], [64.8, "pop"], [65.9, "pop"], [69.4, "stamp", 0.9]];
 
 /* ───────────────────────── 02 · Team Qatifi ───────────────────────── */
 export const S02: React.FC = () => (
@@ -272,8 +311,8 @@ export const S02: React.FC = () => (
     </Beat>
     <Beat from={39.8} to={51.7}>
       <Chip n="٣" label="قصة الشتلات" />
-      <Post at={40.2} x={1380} rot={4} src="img/tree1.jpg" text="الشتلات أصلها من القطيف!" />
-      <Post at={40.6} x={970} rot={-3} src="img/tree3.jpg" text="الحساوية جابوها من عندنا 😏" />
+      <Vid at={40.2} src="tt/c_seed.mp4" len={12} x={1390} y={200} w={360} ih={600} rot={4} credit="مشتل في الأحساء · ⁦@saudi_farms⁩" />
+      <Vid at={40.6} src="tt/c_pile.mp4" len={9} x={980} y={230} w={360} ih={600} rot={-3} credit="مزرعة في القطيف · ⁦@dr.sheef⁩" />
       <div style={{ position: "absolute", left: 120, width: 760, top: 240, direction: "rtl" }}>
         <Pop at={41.9}><H size={54} color={C.mute}>المتداول:</H></Pop>
         <Pop at={42.8}><H size={60}>مزارعين الأحساء جابوا الشتلات من القطيف</H></Pop>
@@ -281,12 +320,11 @@ export const S02: React.FC = () => (
         <Pop at={48.0}><H size={64} color={C.red}>ولا مصدر</H></Pop>
         <Pop at={49.5}><H size={44} color={C.mute} style={{ marginTop: 20 }}>موجودة في تيك توك وإنستقرام بس</H></Pop>
       </div>
-      <div style={{ position: "absolute", left: 970, top: 900, width: 790, textAlign: "center" }}><Pop at={40.4}><H size={26} color={C.mute}>* مقاطع توضيحية</H></Pop></div>
       <Seal at={48.4} k="claim" x={1350} y={560} size={70} rot={-8} />
     </Beat>
   </>
 );
-export const S02sfx: Sfx[] = [[0.1, "whoosh"], [2.3, "whoosh", 0.4], [7.5, "marker"], [7.6, "pop"], [8.2, "stamp", 0.7], [9.2, "pop"], [12.1, "whoosh"], [14.2, "pop"], [17.9, "pop"], [20.2, "boom", 0.5], [22.1, "whoosh"], [23.6, "marker"], [26.2, "marker"], [27.8, "whoosh", 0.4], [29.2, "marker"], [32.0, "marker"], [34.2, "whoosh"], [36.2, "pop"], [37.9, "pop"], [38.4, "pop"], [39.9, "whoosh"], [40.2, "pop"], [40.6, "pop"], [46.4, "whoosh", 0.4], [48.4, "stamp", 0.9]];
+export const S02sfx: Sfx[] = [[0.1, "whoosh"], [2.3, "whoosh", 0.4], [7.5, "marker"], [7.6, "pop"], [8.2, "stamp", 0.7], [9.2, "pop"], [12.1, "whoosh"], [14.2, "page", 0.6], [17.9, "pop"], [20.2, "boom", 0.5], [22.1, "whoosh"], [23.6, "marker"], [26.2, "marker"], [27.8, "whoosh", 0.4], [29.2, "marker"], [32.0, "marker"], [34.2, "whoosh"], [36.2, "pop"], [37.9, "pop"], [38.4, "pop"], [39.9, "whoosh"], [40.2, "slide", 0.6], [40.6, "slide", 0.6], [46.4, "whoosh", 0.4], [48.4, "stamp", 0.9]];
 
 /* ───────────────────────── 03 · The surprise ───────────────────────── */
 const ROUTE: [string, number][] = [["الهند", 29.3], ["عُمان", 32.2], ["البصرة", 34.3], ["العراق", 35.0], ["الشام", 35.6]];
@@ -474,4 +512,4 @@ export const S05: React.FC = () => {
     </>
   );
 };
-export const S05sfx: Sfx[] = [[0.15, "boom", 0.9], [3.6, "stamp", 0.7], [7.8, "stamp", 0.7], [14.3, "stamp", 0.8], [18.2, "stamp", 0.8], [21.7, "stamp", 0.8], [26.4, "whoosh"], [27.4, "pop"], [29.1, "pop"], [31.0, "marker"], [32.9, "whoosh"], [33.4, "pop"], [34.2, "pop"], [38.65, "whoosh"], [41.3, "boom", 0.5], [43.35, "whoosh"], [44.7, "pop"], [46.6, "boom", 0.6]];
+export const S05sfx: Sfx[] = [[0.15, "boom", 0.9], [3.6, "stamp", 0.7], [7.8, "stamp", 0.7], [14.3, "stamp", 0.8], [18.2, "stamp", 0.8], [21.7, "stamp", 0.8], [26.4, "whoosh"], [27.4, "pop"], [29.1, "pop"], [31.0, "marker"], [32.9, "whoosh"], [33.4, "pop"], [34.2, "pop"], [38.65, "whoosh"], [41.3, "slice", 0.8], [43.35, "whoosh"], [44.7, "pop"], [46.6, "boom", 0.6]];

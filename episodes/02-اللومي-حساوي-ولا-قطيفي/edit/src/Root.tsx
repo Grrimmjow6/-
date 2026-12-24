@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AbsoluteFill, Audio, Composition, continueRender, delayRender, Sequence, staticFile, useVideoConfig, interpolate } from "remotion";
+import { AbsoluteFill, Audio, Composition, continueRender, delayRender, Sequence, staticFile, useVideoConfig, useCurrentFrame, interpolate } from "remotion";
 import { Paper } from "./kit";
 import * as S from "./lime";
 
@@ -58,8 +58,18 @@ const useFonts = () => {
 const Sfxs: React.FC<{ list: S.Sfx[] }> = ({ list }) => {
   const { fps } = useVideoConfig();
   return <>{list.map(([t, n, v], i) => (
-    <Sequence key={i} from={Math.round(t * fps)} durationInFrames={Math.round(2 * fps)} layout="none"><Audio src={staticFile(`sfx/${n}.mp3`)} volume={(v ?? 0.45) * 0.8} /></Sequence>
+    <Sequence key={i} from={Math.round(t * fps)} durationInFrames={Math.round(2 * fps)} layout="none"><Audio src={staticFile(`sfx2/${n}.mp3`)} volume={(v ?? 0.45) * 0.8 * (0.9 + 0.2 * ((i * 7919) % 13) / 13)} /></Sequence>
   ))}</>;
+};
+
+/** Slow, slightly irregular drift so the frame never feels locked-off. */
+const Handheld: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const f = useCurrentFrame();
+  const t = f / FPS;
+  const x = Math.sin(t * 0.37) * 4 + Math.sin(t * 0.91 + 1.3) * 2;
+  const y = Math.cos(t * 0.29) * 3 + Math.sin(t * 0.77 + 0.4) * 1.5;
+  const r = Math.sin(t * 0.21) * 0.12;
+  return <AbsoluteFill style={{ transform: `translate(${x}px, ${y}px) rotate(${r}deg) scale(1.012)` }}>{children}</AbsoluteFill>;
 };
 
 const Episode: React.FC = () => {
@@ -71,13 +81,13 @@ const Episode: React.FC = () => {
       <Paper />
       {FULL.placed.map((s) => (
         <Sequence key={s.id} from={fr(s.start)} durationInFrames={fr(s.len)} name={`sec ${s.id}`}>
-          <s.Scene />
+          <Handheld><s.Scene /></Handheld>
           <Audio src={staticFile(`voice/${s.id}.mp3`)} />
           <Sfxs list={s.sfx} />
         </Sequence>
       ))}
       <Sequence from={fr(FULL.titleAt)} durationInFrames={fr(TITLE)} name="title"><S.Title /><Sfxs list={S.TitleSfx} /></Sequence>
-      <Audio src={staticFile("music/bed-long.mp3")} volume={FULL.music} />
+      <Audio src={staticFile("music2/bed.mp3")} volume={FULL.music} />
     </AbsoluteFill>
   );
 };
