@@ -1,0 +1,88 @@
+import React, { useEffect, useState } from "react";
+import { AbsoluteFill, Audio, Composition, continueRender, delayRender, Sequence, staticFile, useVideoConfig, interpolate } from "remotion";
+import { Paper } from "./kit";
+import * as S from "./lime";
+
+const FPS = 30;
+
+// [id, voice seconds, gap after, scene, sfx]
+const SECTIONS: [string, number, number, React.FC, S.Sfx[]][] = [
+  ["00", 20.19, 0.3, S.S00, S.S00sfx],
+  ["01", 71.31, 0.6, S.S01, S.S01sfx],
+  ["02", 51.64, 0.6, S.S02, S.S02sfx],
+  ["03", 44.67, 0.6, S.S03, S.S03sfx],
+  ["04", 29.57, 0.6, S.S04, S.S04sfx],
+  ["05", 47.65, 0, S.S05, S.S05sfx],
+];
+const HEAD = 0.3, TITLE = 2.6, TAIL = 4.0;
+
+type Placed = { id: string; start: number; voice: number; len: number; Scene: React.FC; sfx: S.Sfx[] };
+type Plan = { placed: Placed[]; titleAt: number; total: number; music: (f: number) => number };
+
+const plan = (): Plan => {
+  const placed: Placed[] = [];
+  let cur = HEAD, titleAt = -1;
+  SECTIONS.forEach(([id, voice, gap, Scene, sfx], i) => {
+    const last = i === SECTIONS.length - 1;
+    placed.push({ id, start: cur, voice, len: voice + (last ? TAIL : gap), Scene, sfx });
+    cur += voice + (last ? 0 : gap);
+    if (id === "00") { titleAt = cur; cur += TITLE; }
+  });
+  const total = cur + TAIL;
+  const end = placed[placed.length - 1].start + 43.3;
+  const music = (f: number) => {
+    const t = f / FPS;
+    let duck = 0;
+    for (const p of placed) duck = Math.max(duck, interpolate(t, [p.start - 0.25, p.start, p.start + p.voice, p.start + p.voice + 0.35], [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }));
+    let v = 0.26 - duck * 0.17;
+    if (t > end) v = Math.max(v, 0.16);
+    const fadeIn = Math.min(1, t / 0.8), fadeOut = Math.min(1, (total - t) / 2.5);
+    return Math.max(0, v * fadeIn * fadeOut);
+  };
+  return { placed, titleAt, total, music };
+};
+const FULL = plan();
+
+const FONTS: [string, string, string][] = [
+  ["Tajawal", "fonts/Tajawal-Medium.ttf", "500"], ["Tajawal", "fonts/Tajawal-Bold.ttf", "700"], ["Tajawal", "fonts/Tajawal-ExtraBold.ttf", "800"],
+  ["Amiri", "fonts/Amiri-Regular.ttf", "400"], ["ReemKufi", "fonts/ReemKufi-VF.ttf", "400 700"], ["ArefRuqaa", "fonts/ArefRuqaa-Bold.ttf", "700"],
+];
+const useFonts = () => {
+  const [h] = useState(() => delayRender("fonts"));
+  useEffect(() => {
+    Promise.all(FONTS.map(([fam, src, w]) => new FontFace(fam, `url(${staticFile(src)})`, { weight: w }).load().then((f) => document.fonts.add(f))))
+      .then(() => continueRender(h)).catch((e) => { console.error(e); continueRender(h); });
+  }, [h]);
+};
+
+const Sfxs: React.FC<{ list: S.Sfx[] }> = ({ list }) => {
+  const { fps } = useVideoConfig();
+  return <>{list.map(([t, n, v], i) => (
+    <Sequence key={i} from={Math.round(t * fps)} durationInFrames={Math.round(2 * fps)} layout="none"><Audio src={staticFile(`sfx/${n}.mp3`)} volume={(v ?? 0.45) * 0.8} /></Sequence>
+  ))}</>;
+};
+
+const Episode: React.FC = () => {
+  useFonts();
+  const { fps } = useVideoConfig();
+  const fr = (s: number) => Math.round(s * fps);
+  return (
+    <AbsoluteFill style={{ background: "#000" }}>
+      <Paper />
+      {FULL.placed.map((s) => (
+        <Sequence key={s.id} from={fr(s.start)} durationInFrames={fr(s.len)} name={`sec ${s.id}`}>
+          <s.Scene />
+          <Audio src={staticFile(`voice/${s.id}.mp3`)} />
+          <Sfxs list={s.sfx} />
+        </Sequence>
+      ))}
+      <Sequence from={fr(FULL.titleAt)} durationInFrames={fr(TITLE)} name="title"><S.Title /><Sfxs list={S.TitleSfx} /></Sequence>
+      <Audio src={staticFile("music/bed-long.mp3")} volume={FULL.music} />
+    </AbsoluteFill>
+  );
+};
+
+export const SECTION_STARTS = Object.fromEntries(FULL.placed.map((p) => [p.id, p.start]));
+export const RemotionRoot: React.FC = () => (
+  <Composition id="Episode" component={Episode} durationInFrames={Math.round(FULL.total * FPS)} fps={FPS} width={1920} height={1080} />
+);
