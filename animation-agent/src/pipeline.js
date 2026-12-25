@@ -17,6 +17,7 @@ const RUN_BUDGET = 50_000; // start another step only this early in an invocatio
 const LEASE = 310_000;
 const BATCH_FROM = 3; // starting the Modal GPU costs as much as two clips, so fewer go to the free Space first
 const BATCH_MAX = 20;
+const PAINT_FROM = 2; // the same for pictures: a cheap GPU, about a minute to load
 const MODAL_TRIES = 3;
 const SHORT_SCENE = 5; // every free video model can make this length
 
@@ -308,6 +309,10 @@ async function step(job, save) {
   };
 
   const unpainted = scenes.findIndex(needsFrame);
+  if (unpainted >= 0 && modalUsable(job)) {
+    const wanted = scenes.flatMap((s, i) => (needsFrame(s, i) ? [i] : []));
+    if (wanted.length >= PAINT_FROM || paused.pictures) return startPainting(job, wanted, save);
+  }
   if (unpainted >= 0 && !paused.pictures) {
     return unlessPaused('pictures', async () => {
       if (!(await drawCast(job, scenes.filter(needsFrame), save))) await paintFrame(job, unpainted, save);
@@ -319,7 +324,7 @@ async function step(job, save) {
     if (s.motion === 'mine' || paused.clips) return false;
     return painted || i === 0 || !!s.frame || !open(scenes[i - 1]); // else it goes on from the scene before
   };
-  if (config.engine === 'free' && modalReady() && (job.modalFails || 0) < MODAL_TRIES) {
+  if (modalUsable(job)) {
     const ready = scenes.flatMap((s, i) => {
       const ai = open(s) && !s.source && (s.motion || 'ai') === 'ai' && !needsFrame(s, i);
       return ai && (painted || i === 0 || s.frame || !open(scenes[i - 1])) ? [i] : [];
@@ -354,6 +359,8 @@ async function step(job, save) {
 const isPainted = (job) => config.engine === 'free' && job.input.mode !== 'flow' && job.plan.scenes.length > 1;
 const startsFromPhoto = (job, i) => i === 0 && !!job.input.imageFile;
 
+const modalUsable = (job) => config.engine === 'free' && modalReady() && (job.modalFails || 0) < MODAL_TRIES;
+
 /** Draw the next missing character. Returns false when nobody is missing. */
 async function drawCast(job, scenes, save) {
   const { input, plan } = job;
@@ -368,35 +375,28 @@ async function drawCast(job, scenes, save) {
     }
     log(job, `رسم الشخصية: ${c.name_ar}`);
     await save();
-    c.ref = pathOf(job, await paint(job, `cast-${i + 1}`, {
-      prompt: `${style}. Character design reference of one single character: ${c.look}. Full body from head to feet, neutral standing pose, facing the viewer, plain light gray background, soft even light. Only this character, shown once. No text, no watermark.`,
-      width: 768, height: 1024,
-    }));
+    c.ref = pathOf(job, await paint(job, `cast-${i + 1}`, characterPicture(style, c)));
     return true;
   }
 
   return false;
 }
 
+const characterPicture = (style, c) => ({
+  prompt: `${style}. Character design reference of one single character: ${c.look}. Full body from head to feet, neutral standing pose, facing the viewer, plain light gray background, soft even light. Only this character, shown once. No text, no watermark.`,
+  width: 768, height: 1024,
+});
+
 /** Paint the opening frame of scene i from the characters' pictures. */
 async function paintFrame(job, i, save) {
   const { input, plan } = job;
-  const style = getStyle(input.styleId).prompt;
   const scene = plan.scenes[i];
   log(job, `رسم أول لقطة للمشهد ${i + 1}/${plan.scenes.length}`);
   await save();
   const cast = (plan.cast || []).filter((c) => c.ref && scene.cast?.includes(c.id));
-  // An earlier frame in the same location keeps the scenery the same too.
-  const placeFrame = scene.place && plan.scenes.find((s, n) => n !== i && s.frame && s.place === scene.place)?.frame;
+  const placeFrame = placeOf(job, i, (s) => s.frame)?.frame;
   const references = await Promise.all([...cast.map((c) => c.ref), ...(placeFrame ? [pathOf(job, placeFrame)] : [])].map(readPicture));
-  const prompt = [
-    `${style}.`,
-    `A single full-frame film still, not a collage: ${scene.still || `the opening frame of this shot: ${scene.prompt}`}`,
-    ...cast.map((c, n) => `${c.name} is the character in image ${n + 1}${c.look ? ` (${c.look})` : ''}. Keep the same face, hair, clothes, colors and proportions as in image ${n + 1}, but take the pose, size and background from the description.`),
-    ...(placeFrame ? [`Image ${cast.length + 1} shows the same location earlier in the film: keep only its scenery, colors and light. The people and animals in it are the same characters at an earlier moment, not extra ones: do not copy them from it.`] : []),
-    cast.length ? `There are exactly ${cast.length} main characters in the whole picture: ${cast.map((c) => c.name).join(' and ')}. Any other word for them in the description means the same one. Never draw a character twice.` : '',
-    'No text, no watermark, no borders.',
-  ].join(' ');
+  const prompt = framePrompt(job, scene, cast, !!placeFrame);
   try {
     scene.frame = await paint(job, `frame-${i + 1}-t${scene.take || 1}`, { prompt, references, ...pictureSize(input.aspect) });
   } catch (err) {
@@ -404,6 +404,63 @@ async function paintFrame(job, i, save) {
     // The image model gives no reason when its content filter says no.
     throw new Error(`لم يقبل نموذج الرسم المشهد ${i + 1}: قد يكون مزدحماً، أو أن وصف المشهد لا يناسب فلتر المحتوى. اضغط «متابعة»، وإن تكرر الرفض فاضغط «إعادة» بجانب المشهد وعدّل وصفه.`);
   }
+}
+
+/** An earlier frame in the same location keeps the scenery the same too. */
+const placeOf = (job, i, has) => job.plan.scenes[i].place
+  && job.plan.scenes.find((s, n) => n !== i && s.place === job.plan.scenes[i].place && has(s, n));
+
+function framePrompt(job, scene, cast, placeFrame) {
+  return [
+    `${getStyle(job.input.styleId).prompt}.`,
+    `A single full-frame film still, not a collage: ${scene.still || `the opening frame of this shot: ${scene.prompt}`}`,
+    ...cast.map((c, n) => `${c.name} is the character in image ${n + 1}${c.look ? ` (${c.look})` : ''}. Keep the same face, hair, clothes, colors and proportions as in image ${n + 1}, but take the pose, size and background from the description.`),
+    ...(placeFrame ? [`Image ${cast.length + 1} shows the same location earlier in the film: keep only its scenery, colors and light. The people and animals in it are the same characters at an earlier moment, not extra ones: do not copy them from it.`] : []),
+    cast.length ? `There are exactly ${cast.length} main characters in the whole picture: ${cast.map((c) => c.name).join(' and ')}. Any other word for them in the description means the same one. Never draw a character twice.` : '',
+    'No text, no watermark, no borders.',
+  ].join(' ');
+}
+
+/** Paint every missing character and opening frame in one go on a Modal GPU, which has no daily quota. */
+async function startPainting(job, wanted, save) {
+  const { input, plan } = job;
+  const style = getStyle(input.styleId).prompt;
+  const stamp = Date.now().toString(36);
+  const items = [];
+  const pictures = [];
+  try {
+    const link = async (path) => {
+      const url = (await store.links([path])).get(path);
+      if (!url) throw new Error(`no link to ${path}`);
+      return { url };
+    };
+    const add = async (item, picture) => {
+      items.push(item);
+      pictures.push({ id: item.id, seed: crypto.randomInt(2 ** 31), references: [], ...picture, upload: await store.uploadUrl(job.id, item.file) });
+    };
+    const used = new Set(wanted.flatMap((i) => plan.scenes[i].cast || []));
+    for (const [n, c] of (plan.cast || []).entries()) {
+      if (c.ref || !used.has(c.id)) continue;
+      if (c.id === 'photo') c.ref = pathOf(job, job.styledImage || input.imageFile);
+      else await add({ id: `cast-${n}`, cast: n, file: `cast-${n + 1}-${stamp}.jpg` }, characterPicture(style, c));
+    }
+    const inBatch = (i) => items.some((x) => x.scene === i);
+    for (const i of wanted) {
+      const scene = plan.scenes[i];
+      const cast = (plan.cast || []).filter((c) => scene.cast?.includes(c.id));
+      const place = placeOf(job, i, (s, n) => s.frame || inBatch(n));
+      const references = await Promise.all(cast.map((c) => (c.ref ? link(c.ref) : { id: `cast-${plan.cast.indexOf(c)}` })));
+      if (place) references.push(place.frame ? await link(pathOf(job, place.frame)) : { id: `frame-${plan.scenes.indexOf(place)}` });
+      await add({ id: `frame-${i}`, scene: i, file: `frame-${i + 1}-t${scene.take || 1}-${stamp}.jpg` },
+        { prompt: framePrompt(job, scene, cast, !!place), references, ...pictureSize(input.aspect) });
+    }
+    job.modal = { kind: 'pictures', run: await gpu.paint(pictures), items };
+    log(job, `رسم ${items.length} من الصور دفعة واحدة…`);
+  } catch (err) {
+    if (isBusy(err)) return sleep(15_000);
+    giveUpOnModal(job, err.message);
+  }
+  await save();
 }
 
 async function stylize(job) {
@@ -479,6 +536,7 @@ async function collectBatch(job, save) {
     return;
   }
   const done = new Set(state.events.map((e) => e.done).filter(Boolean));
+  if (job.modal.kind === 'pictures') return collectPictures(job, state, done, save);
   const item = items.find((x) => done.has(String(x.i)) && job.plan.scenes[x.i].status !== 'done');
   if (item) {
     const raw = await store.getFile(job.id, item.raw);
@@ -490,6 +548,24 @@ async function collectBatch(job, save) {
   if (state.exitCode === null) return sleep(6000);
   if (items.every((x) => job.plan.scenes[x.i].status === 'done')) job.modal = null;
   else giveUpOnModal(job, JSON.stringify(state.events.filter((e) => e.failed)) + state.tail);
+  await save();
+}
+
+async function collectPictures(job, state, done, save) {
+  const { plan } = job;
+  const { items } = job.modal;
+  for (const x of items.filter((y) => done.has(y.id) && !y.taken)) {
+    x.taken = true;
+    if (x.scene === undefined) plan.cast[x.cast].ref = pathOf(job, x.file);
+    else plan.scenes[x.scene].frame = x.file;
+    log(job, x.scene === undefined ? `رُسمت الشخصية: ${plan.cast[x.cast].name_ar}` : `رُسمت أول لقطة للمشهد ${x.scene + 1}`);
+  }
+  if (items.every((x) => x.taken)) job.modal = null;
+  else if (state.exitCode !== null) giveUpOnModal(job, JSON.stringify(state.events.filter((e) => e.failed)) + state.tail);
+  else {
+    await save();
+    return sleep(4000);
+  }
   await save();
 }
 

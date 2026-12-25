@@ -233,8 +233,21 @@ test('with Modal, all scenes are made in one batch, and a failed one falls back'
 
   const batches = [];
   gpu.render = async (clips) => { batches.push(clips); return `run-${batches.length}`; };
+  const paints = [];
+  gpu.paint = async (pictures) => { paints.push(pictures); return `paint-${paints.length}`; };
   let broken = [];
+  let brokenPicture = null;
   gpu.status = async (run) => {
+    if (run.startsWith('paint')) {
+      const events = [];
+      for (const p of paints[run.split('-')[1] - 1]) {
+        if (p.id === brokenPicture) { events.push({ failed: p.id }); continue; }
+        const [, id, name] = p.upload.match(/jobs\/([^/]+)\/upload\/(.+)$/);
+        await store.putFile(id, name, await mockImage({ width: 64, height: 64 }), 'image/jpeg');
+        events.push({ done: p.id });
+      }
+      return { exitCode: 0, events, tail: '' };
+    }
     const clips = batches[run.split('-')[1] - 1];
     const events = [];
     for (const c of clips) {
@@ -253,6 +266,11 @@ test('with Modal, all scenes are made in one batch, and a failed one falls back'
   assert.equal(batches.length, 1);
   assert.ok(batches[0].length === 3 && batches[0].every((c) => c.image && c.prompt));
   assert.equal(job.modal, null);
+  // One painting run: the character first, then every frame drawn from it.
+  assert.equal(paints.length, 1);
+  assert.deepEqual(paints[0].map((p) => p.id), ['cast-0', 'frame-0', 'frame-1', 'frame-2']);
+  assert.deepEqual(paints[0][1].references[0], { id: 'cast-0' });
+  assert.match(job.plan.scenes[0].frame, /^frame-1-t1-/);
 
   // Scene 2 always fails there: the others are kept, and it is made with the free quota.
   broken = ['1'];
@@ -264,11 +282,23 @@ test('with Modal, all scenes are made in one batch, and a failed one falls back'
   assert.equal(batches.length, 1);
   assert.equal(job.modalFails, 1);
 
-  // Short videos do not start the GPU.
+  // A picture that fails there is painted the old way; the rest are kept.
+  broken = [];
+  brokenPicture = 'frame-2';
+  paints.length = 0;
+  const d = await createPlan({ idea: 'x', totalSeconds: 9, sceneCount: 3 });
+  await startProduction(d.id);
+  job = await runJob(d.id, { budget: Infinity });
+  assert.equal(job.status, 'done');
+  assert.equal(paints.length, 1);
+  assert.equal(job.plan.scenes[2].frame, 'frame-3-t1.jpg');
+  brokenPicture = null;
+
+  // Short videos do not start the big GPU.
   batches.length = 0;
   const c = await createPlan({ idea: 'x', totalSeconds: 6, sceneCount: 2 });
   await startProduction(c.id);
   assert.equal((await runJob(c.id, { budget: Infinity })).status, 'done');
   assert.equal(batches.length, 0);
-  for (const x of [a, b, c]) await store.deleteJob(x.id);
+  for (const x of [a, b, c, d]) await store.deleteJob(x.id);
 });

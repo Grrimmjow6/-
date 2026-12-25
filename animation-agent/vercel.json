@@ -6,7 +6,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 300,
-      "includeFiles": "{node_modules/ffmpeg-static/ffmpeg,modal/worker.py}"
+      "includeFiles": "{node_modules/ffmpeg-static/ffmpeg,modal/*.py}"
     }
   },
   "rewrites": [{ "source": "/api/(.*)", "destination": "/api/index" }]

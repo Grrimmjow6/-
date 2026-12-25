@@ -8,7 +8,7 @@ import { createPlan, startProduction, redoScene, resumeWaiting, sceneUpload, use
 import { store, usingSupabase } from './store.js';
 import { kick } from './runner.js';
 import { telegramWebhook } from './telegram.js';
-import { GPUS, downloadModels, renderBatch, sandboxStatus, runningSandboxes, stopSandbox } from './modal.js';
+import { GPUS, downloadModels, downloadPainter, renderBatch, sandboxStatus, runningSandboxes, stopSandbox } from './modal.js';
 
 const upload = multer({
   limits: { fileSize: 4 * 1024 * 1024 }, // Vercel rejects bodies over 4.5MB; the page shrinks photos first
@@ -143,6 +143,7 @@ export function createServer() {
   // The Modal engine: fetch the models once, make a few clips on their own, look at a run, stop it.
   const id = /^[\w-]{4,60}$/;
   app.post('/api/modal/models', auth, wrap(async (_req, res) => res.json({ run: await downloadModels() })));
+  app.post('/api/modal/painter', auth, wrap(async (_req, res) => res.json({ run: await downloadPainter() })));
   app.post('/api/modal/clips', auth, wrap(async (req, res) => {
     const folder = `clips-${crypto.randomUUID().slice(0, 8)}`;
     const clips = await Promise.all((Array.isArray(req.body?.clips) ? req.body.clips : []).slice(0, 6).map(async (c, n) => ({

@@ -27,12 +27,22 @@ const image = () => modal().images.fromRegistry('python:3.11-slim')
     'ENV PYTHONPATH=/ltx/packages/ltx-core/src:/ltx/packages/ltx-pipelines/src PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True',
   ]);
 
-/** Start a sandbox and return its id at once. `mode`: 'download' or 'render'. */
+// The picture model needs newer libraries than the video model, so it has an image of its own.
+const painterImage = () => modal().images.fromRegistry('python:3.11-slim')
+  .dockerfileCommands(['RUN pip install --no-cache-dir uv && uv pip install --system --no-cache torch==2.8.0'])
+  .dockerfileCommands(['RUN uv pip install --system --no-cache diffusers==0.41.0 transformers==5.24.1 accelerate==1.16.0 safetensors==0.8.0 sentencepiece==0.2.3 pillow==13.0.0 hf-xet==1.8.2']);
+
+const PROGRAMS = {
+  download: ['worker.py', image], render: ['worker.py', image], 'paint-models': ['painter.py', painterImage], paint: ['painter.py', painterImage],
+};
+
+/** Start a sandbox and return its id at once. `mode`: one of PROGRAMS. */
 async function start(mode, { timeoutMs, readOnly = false, ...params }) {
+  const [program, machine] = PROGRAMS[mode];
   const app = await modal().apps.fromName(APP, { createIfMissing: true });
   const volume = await modal().volumes.fromName('ltx-models', { createIfMissing: true });
-  const script = await fs.readFile(path.join(config.root, 'modal', 'worker.py'), 'utf8');
-  const sandbox = await modal().sandboxes.create(app, image(), {
+  const script = await fs.readFile(path.join(config.root, 'modal', program), 'utf8');
+  const sandbox = await modal().sandboxes.create(app, machine(), {
     command: ['python', '-u', '-c', script, mode],
     volumes: { '/models': readOnly ? volume.withMountOptions({ readOnly: true }) : volume },
     tags: { mode },
@@ -45,6 +55,15 @@ async function start(mode, { timeoutMs, readOnly = false, ...params }) {
 
 export const downloadModels = async () => start('download', {
   cpu: 4, memoryMiB: 8192, timeoutMs: 60 * 60_000, secrets: [await modal().secrets.fromObject({ HF_TOKEN: config.hfToken })],
+});
+
+export const downloadPainter = () => start('paint-models', { cpu: 2, memoryMiB: 4096, timeoutMs: 30 * 60_000 });
+
+/** pictures: [{id, prompt, width, height, seed, references: [{url} | {id}], upload}], made in order */
+export const paintBatch = async (pictures) => start('paint', {
+  gpu: ['A10', 'L40S'], cpu: 1, memoryMiB: 4096, readOnly: true,
+  timeoutMs: (6 + pictures.length * 0.75) * 60_000,
+  secrets: [await modal().secrets.fromObject({ SPEC: JSON.stringify({ pictures }) })],
 });
 
 /** clips: [{id, prompt, seconds, width, height, image, upload}] */
@@ -82,8 +101,8 @@ export const stopSandbox = async (id) => (await modal().sandboxes.fromId(id)).te
 export const modalReady = () => !!(config.modalTokenId && config.modalTokenSecret);
 export const isBusy = (err) => err instanceof AlreadyExistsError;
 
-/** What the pipeline calls; tests replace these two. */
-export const gpu = { render: renderBatch, status: sandboxStatus };
+/** What the pipeline calls; tests replace these. */
+export const gpu = { render: renderBatch, paint: paintBatch, status: sandboxStatus };
 
 // The model needs multiples of 64. Areas measured on an H100: 25 s and 41 s of work for a 10-second clip.
 const AREA = { fast: 1280 * 704, high: 1536 * 896 };
