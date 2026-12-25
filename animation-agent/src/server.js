@@ -8,7 +8,7 @@ import { createPlan, startProduction, redoScene, resumeWaiting, sceneUpload, use
 import { store, usingSupabase } from './store.js';
 import { kick } from './runner.js';
 import { telegramWebhook } from './telegram.js';
-import { downloadModels, renderBatch, sandboxStatus, stopSandbox } from './modal.js';
+import { downloadModels, renderBatch, sandboxStatus, runningSandboxes, stopSandbox } from './modal.js';
 
 const upload = multer({
   limits: { fileSize: 4 * 1024 * 1024 }, // Vercel rejects bodies over 4.5MB; the page shrinks photos first
@@ -160,6 +160,7 @@ export function createServer() {
     if (!/^clips-[a-f0-9]{8}$/.test(req.params.folder)) throw new Error('غير صالح');
     res.json(Object.fromEntries(await store.links([1, 2, 3, 4, 5, 6].map((n) => `${req.params.folder}/${n}.mp4`))));
   }));
+  app.get('/api/modal/runs', auth, wrap(async (_req, res) => res.json(await runningSandboxes())));
   app.get('/api/modal/runs/:run', auth, wrap(async (req, res) => {
     if (!id.test(req.params.run)) throw new Error('غير صالح');
     res.json(await sandboxStatus(req.params.run));

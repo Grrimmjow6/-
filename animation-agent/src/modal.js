@@ -36,6 +36,7 @@ async function start(mode, { timeoutMs, readOnly = false, ...params }) {
     command: ['python', '-u', '-c', script, mode],
     volumes: { '/models': readOnly ? volume.withMountOptions({ readOnly: true }) : volume },
     tags: { mode },
+    name: mode, // one of each at a time: a repeated request cannot spend twice
     timeoutMs,
     ...params,
   });
@@ -64,6 +65,13 @@ export async function sandboxStatus(id) {
     try { return [JSON.parse(l.slice(1))]; } catch { return []; }
   });
   return { exitCode, events, tail: lines.slice(-25).join('\n').slice(-3000) };
+}
+
+export async function runningSandboxes() {
+  const app = await modal().apps.fromName(APP, { createIfMissing: true });
+  const runs = [];
+  for await (const s of modal().sandboxes.list({ appId: app.appId })) runs.push({ run: s.sandboxId, ...(await s.getTags()) });
+  return runs;
 }
 
 export const stopSandbox = async (id) => (await modal().sandboxes.fromId(id)).terminate();
