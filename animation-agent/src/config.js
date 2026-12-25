@@ -51,6 +51,8 @@ export const config = {
   apiKey: env.OPENROUTER_API_KEY || '',
   apiOrigin: 'https://openrouter.ai',
   hfToken: env.HF_TOKEN || '',
+  modalTokenId: env.MODAL_TOKEN_ID || '',
+  modalTokenSecret: env.MODAL_TOKEN_SECRET || '',
   videoModel: env.VIDEO_MODEL || 'alibaba/happywan',
   // In free mode anything that is not a ":free" model is dropped, so it can never bill.
   directorModels:

@@ -8,6 +8,7 @@ import { createPlan, startProduction, redoScene, resumeWaiting, sceneUpload, use
 import { store, usingSupabase } from './store.js';
 import { kick } from './runner.js';
 import { telegramWebhook } from './telegram.js';
+import { downloadModels, renderBatch, sandboxStatus, stopSandbox } from './modal.js';
 
 const upload = multer({
   limits: { fileSize: 4 * 1024 * 1024 }, // Vercel rejects bodies over 4.5MB; the page shrinks photos first
@@ -138,6 +139,36 @@ export function createServer() {
       res.json({ ok: true });
     }));
   }
+
+  // The Modal engine: fetch the models once, make a few clips on their own, look at a run, stop it.
+  const id = /^[\w-]{4,60}$/;
+  app.post('/api/modal/models', auth, wrap(async (_req, res) => res.json({ run: await downloadModels() })));
+  app.post('/api/modal/clips', auth, wrap(async (req, res) => {
+    const folder = `clips-${crypto.randomUUID().slice(0, 8)}`;
+    const clips = await Promise.all((Array.isArray(req.body?.clips) ? req.body.clips : []).slice(0, 6).map(async (c, n) => ({
+      id: `${n + 1}`,
+      prompt: String(c.prompt).slice(0, 4000),
+      seconds: Math.min(10, Math.max(2, Number(c.seconds) || 5)),
+      width: Math.min(1920, Math.max(512, Math.round(c.width / 64) * 64 || 1024)),
+      height: Math.min(1920, Math.max(512, Math.round(c.height / 64) * 64 || 576)),
+      upload: await store.uploadUrl(folder, `${n + 1}.mp4`),
+    })));
+    if (!clips.length) throw new Error('لا توجد مشاهد');
+    res.json({ run: await renderBatch(clips), folder });
+  }));
+  app.get('/api/modal/clips/:folder', auth, wrap(async (req, res) => {
+    if (!/^clips-[a-f0-9]{8}$/.test(req.params.folder)) throw new Error('غير صالح');
+    res.json(Object.fromEntries(await store.links([1, 2, 3, 4, 5, 6].map((n) => `${req.params.folder}/${n}.mp4`))));
+  }));
+  app.get('/api/modal/runs/:run', auth, wrap(async (req, res) => {
+    if (!id.test(req.params.run)) throw new Error('غير صالح');
+    res.json(await sandboxStatus(req.params.run));
+  }));
+  app.delete('/api/modal/runs/:run', auth, wrap(async (req, res) => {
+    if (!id.test(req.params.run)) throw new Error('غير صالح');
+    await stopSandbox(req.params.run);
+    res.json({ ok: true });
+  }));
 
   // Saved characters: from an uploaded picture, or from a character drawn for a video.
   const characters = async () => {

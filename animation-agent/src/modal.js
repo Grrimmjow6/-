@@ -1,0 +1,63 @@
+// The second video engine: LTX-2.3 on a GPU of the owner's Modal account, paid from its monthly free credits.
+// Everything runs in short-lived sandboxes, so nothing costs anything while no video is being made.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { ModalClient } from 'modal';
+import { config } from './config.js';
+
+const LTX_COMMIT = 'ae855f8538843825f9015a419cf4ba5edaf5eec2';
+const GPU = 'A100-80GB';
+const APP = 'animation-agent';
+
+let client;
+const modal = () => (client ||= new ModalClient({ tokenId: config.modalTokenId, tokenSecret: config.modalTokenSecret }));
+
+const image = () => modal().images.fromRegistry('python:3.11-slim')
+  .dockerfileCommands(['RUN apt-get update && apt-get install -y --no-install-recommends git libgl1 libglib2.0-0 && pip install --no-cache-dir uv'])
+  .dockerfileCommands(['RUN uv pip install --system --no-cache torch==2.8.0 torchaudio==2.8.0'])
+  .dockerfileCommands([
+    'RUN uv pip install --system --no-cache transformers==4.57.6 accelerate einops scipy av pillow tqdm safetensors sentencepiece "scikit-image>=0.25.2" "huggingface_hub[hf_xet]<1.0"',
+    `RUN git init -q /ltx && cd /ltx && git remote add origin https://github.com/Lightricks/LTX-2.git && git fetch -q --depth 1 origin ${LTX_COMMIT} && git checkout -q FETCH_HEAD`,
+    'ENV PYTHONPATH=/ltx/packages/ltx-core/src:/ltx/packages/ltx-pipelines/src PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True',
+  ]);
+
+/** Start a sandbox and return its id at once. `mode`: 'download' or 'render'. */
+async function start(mode, { timeoutMs, readOnly = false, ...params }) {
+  const app = await modal().apps.fromName(APP, { createIfMissing: true });
+  const volume = await modal().volumes.fromName('ltx-models', { createIfMissing: true });
+  const script = await fs.readFile(path.join(config.root, 'modal', 'worker.py'), 'utf8');
+  const sandbox = await modal().sandboxes.create(app, image(), {
+    command: ['python', '-u', '-c', script, mode],
+    volumes: { '/models': readOnly ? volume.withMountOptions({ readOnly: true }) : volume },
+    tags: { mode },
+    timeoutMs,
+    ...params,
+  });
+  return sandbox.sandboxId;
+}
+
+export const downloadModels = async () => start('download', {
+  cpu: 4, memoryMiB: 8192, timeoutMs: 60 * 60_000, secrets: [await modal().secrets.fromObject({ HF_TOKEN: config.hfToken })],
+});
+
+/** clips: [{id, prompt, seconds, width, height, image, upload}] */
+export const renderBatch = async (clips) => start('render', {
+  gpu: GPU, cpu: 4, memoryMiB: 32768, readOnly: true,
+  timeoutMs: (8 + clips.length * 3) * 60_000, // a hard stop, so a hanging run cannot eat the credits
+  secrets: [await modal().secrets.fromObject({ SPEC: JSON.stringify({ clips }) })],
+});
+
+/** → {exitCode: null while running, events, tail} */
+export async function sandboxStatus(id) {
+  const sandbox = await modal().sandboxes.fromId(id);
+  const exitCode = await sandbox.poll();
+  let text = '';
+  for await (const entry of sandbox.logs.tail({ entries: 300 })) text += entry.message;
+  const lines = text.split('\n');
+  const events = lines.filter((l) => l.startsWith('@{')).flatMap((l) => {
+    try { return [JSON.parse(l.slice(1))]; } catch { return []; }
+  });
+  return { exitCode, events, tail: lines.slice(-25).join('\n').slice(-3000) };
+}
+
+export const stopSandbox = async (id) => (await modal().sandboxes.fromId(id)).terminate();
