@@ -222,3 +222,53 @@ test('when the quota is too small for a picture, clips that still fit are made',
     Object.assign(config, { mock, hfToken });
   }
 });
+
+test('with Modal, all scenes are made in one batch, and a failed one falls back', async (t) => {
+  const { gpu, modalSize } = await import('../src/modal.js');
+  const real = { ...gpu };
+  Object.assign(config, { modalTokenId: 'ak-x', modalTokenSecret: 'as-x' });
+  t.after(() => { Object.assign(gpu, real); Object.assign(config, { modalTokenId: '', modalTokenSecret: '' }); });
+  assert.deepEqual(modalSize('fast', '16:9'), { width: 1280, height: 704 });
+  assert.deepEqual(modalSize('high', '9:16'), { width: 896, height: 1536 });
+
+  const batches = [];
+  gpu.render = async (clips) => { batches.push(clips); return `run-${batches.length}`; };
+  let broken = [];
+  gpu.status = async (run) => {
+    const clips = batches[run.split('-')[1] - 1];
+    const events = [];
+    for (const c of clips) {
+      if (broken.includes(c.id)) { events.push({ failed: c.id, error: 'x' }); continue; }
+      const [, id, name] = c.upload.match(/jobs\/([^/]+)\/upload\/(.+)$/);
+      if ((await store.getJob(id)).plan.scenes[c.id].status !== 'done') await store.putFile(id, name, await mockClip({ seconds: c.seconds, width: 320, height: 180 }), 'video/mp4');
+      events.push({ done: c.id });
+    }
+    return { exitCode: 0, events, tail: '' };
+  };
+
+  const a = await createPlan({ idea: 'x', totalSeconds: 9, sceneCount: 3 });
+  await startProduction(a.id);
+  let job = await runJob(a.id, { budget: Infinity });
+  assert.equal(job.status, 'done');
+  assert.equal(batches.length, 1);
+  assert.ok(batches[0].length === 3 && batches[0].every((c) => c.image && c.prompt));
+  assert.equal(job.modal, null);
+
+  // Scene 2 always fails there: the others are kept, and it is made with the free quota.
+  broken = ['1'];
+  batches.length = 0;
+  const b = await createPlan({ idea: 'x', totalSeconds: 9, sceneCount: 3 });
+  await startProduction(b.id);
+  job = await runJob(b.id, { budget: Infinity });
+  assert.equal(job.status, 'done');
+  assert.equal(batches.length, 1);
+  assert.equal(job.modalFails, 1);
+
+  // Short videos do not start the GPU.
+  batches.length = 0;
+  const c = await createPlan({ idea: 'x', totalSeconds: 6, sceneCount: 2 });
+  await startProduction(c.id);
+  assert.equal((await runJob(c.id, { budget: Infinity })).status, 'done');
+  assert.equal(batches.length, 0);
+  for (const x of [a, b, c]) await store.deleteJob(x.id);
+});

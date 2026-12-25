@@ -2,7 +2,7 @@
 // Everything runs in short-lived sandboxes, so nothing costs anything while no video is being made.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { ModalClient } from 'modal';
+import { ModalClient, AlreadyExistsError } from 'modal';
 import { config } from './config.js';
 
 const LTX_COMMIT = 'ae855f8538843825f9015a419cf4ba5edaf5eec2';
@@ -50,7 +50,7 @@ export const downloadModels = async () => start('download', {
 /** clips: [{id, prompt, seconds, width, height, image, upload}] */
 export const renderBatch = async (clips, gpu = GPUS[0]) => start('render', {
   gpu, cpu: 1, memoryMiB: 8192, readOnly: true, // it can use more when needed; a big reservation is billed even when idle
-  timeoutMs: (8 + clips.length * 3) * 60_000, // a hard stop, so a hanging run cannot eat the credits
+  timeoutMs: (6 + clips.length * 1.5) * 60_000, // a hard stop, so a hanging run cannot eat the credits
   secrets: [await modal().secrets.fromObject({ SPEC: JSON.stringify({ clips }) })],
 });
 
@@ -58,10 +58,13 @@ export const renderBatch = async (clips, gpu = GPUS[0]) => start('render', {
 export async function sandboxStatus(id) {
   const sandbox = await modal().sandboxes.fromId(id);
   const exitCode = await sandbox.poll();
-  let text = '';
-  for await (const entry of sandbox.logs.tail({ entries: 300 })) text += entry.message;
-  const lines = text.split('\n');
-  const events = lines.filter((l) => l.startsWith('@{')).flatMap((l) => {
+  const read = async (params) => {
+    let text = '';
+    for await (const entry of sandbox.logs.tail(params)) text += entry.message;
+    return text.split('\n');
+  };
+  const [out, lines] = await Promise.all([read({ entries: 300, source: 'stdout' }), read({ entries: 100 })]);
+  const events = out.filter((l) => l.startsWith('@{')).flatMap((l) => {
     try { return [JSON.parse(l.slice(1))]; } catch { return []; }
   });
   return { exitCode, events, tail: lines.slice(-25).join('\n').slice(-3000) };
@@ -75,3 +78,17 @@ export async function runningSandboxes() {
 }
 
 export const stopSandbox = async (id) => (await modal().sandboxes.fromId(id)).terminate();
+
+export const modalReady = () => !!(config.modalTokenId && config.modalTokenSecret);
+export const isBusy = (err) => err instanceof AlreadyExistsError;
+
+/** What the pipeline calls; tests replace these two. */
+export const gpu = { render: renderBatch, status: sandboxStatus };
+
+// The model needs multiples of 64. Areas measured on an H100: 25 s and 41 s of work for a 10-second clip.
+const AREA = { fast: 1280 * 704, high: 1536 * 896 };
+export function modalSize(resolution, aspect) {
+  const [a, b] = aspect.split(':').map(Number);
+  const side = (ratio) => Math.round(Math.sqrt((AREA[resolution] || AREA.fast) * ratio) / 64) * 64;
+  return { width: side(a / b), height: side(b / a) };
+}

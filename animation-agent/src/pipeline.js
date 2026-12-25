@@ -8,12 +8,16 @@ import {
   lastFrame, finishClip, joinClips, mockClip, mockImage, cameraClip, videoSeconds, frameSize, pictureSize, clipFormat, fitsInFile,
 } from './ffmpeg.js';
 import { store } from './store.js';
+import { gpu, isBusy, modalReady, modalSize } from './modal.js';
 
 // A Vercel function lives at most 300s, so production is a series of short steps whose
 // results are saved. Any later invocation can pick the job up where it stopped.
 const STEP_TIMEOUT = 215_000;
 const RUN_BUDGET = 50_000; // start another step only this early in an invocation
 const LEASE = 310_000;
+const BATCH_FROM = 3; // starting the Modal GPU costs as much as two clips, so fewer go to the free Space first
+const BATCH_MAX = 20;
+const MODAL_TRIES = 3;
 const SHORT_SCENE = 5; // every free video model can make this length
 
 /**
@@ -25,6 +29,7 @@ const MOTIONS = ['ai', 'camera', 'mine'];
 /** A job in one of these can be started (again). "waiting" = the free quota ran out, "media" = clips from the user are missing. */
 export const STARTABLE = ['planned', 'failed', 'waiting', 'media'];
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, config.mock ? Math.min(ms, 20) : ms));
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const log = (job, msg) => {
   job.log = [...job.log, { t: Date.now(), msg }].slice(-60);
@@ -233,6 +238,7 @@ export async function runJob(id, { onUpdate = async () => {}, budget = RUN_BUDGE
         job.errorDetail = err.detail || null;
         job.retryAt = err.retryAt || null;
         job.paused = null;
+        job.modal = null;
         job.plan.scenes.forEach((s) => s.status === 'generating' && (s.status = 'pending'));
         log(job, `توقف: ${err.message}`);
       }
@@ -281,9 +287,11 @@ async function step(job, save) {
     }
   }
 
+  if (job.modal) return collectBatch(job, save);
+
   const { scenes } = plan;
   const open = (s) => s.status !== 'done';
-  const painted = config.engine === 'free' && input.mode !== 'flow' && scenes.length > 1;
+  const painted = isPainted(job);
   const savedCast = (plan.cast || []).some((c) => c.ref);
   const needsFrame = (s, i) => open(s) && !s.source && !s.frame && !startsFromPhoto(job, i)
     && (painted || (s.motion || 'ai') !== 'ai' || (savedCast && i === 0));
@@ -311,6 +319,13 @@ async function step(job, save) {
     if (s.motion === 'mine' || paused.clips) return false;
     return painted || i === 0 || !!s.frame || !open(scenes[i - 1]); // else it goes on from the scene before
   };
+  if (config.engine === 'free' && modalReady() && (job.modalFails || 0) < MODAL_TRIES) {
+    const ready = scenes.flatMap((s, i) => {
+      const ai = open(s) && !s.source && (s.motion || 'ai') === 'ai' && !needsFrame(s, i);
+      return ai && (painted || i === 0 || s.frame || !open(scenes[i - 1])) ? [i] : [];
+    });
+    if (ready.length >= BATCH_FROM || (ready.length && paused.clips)) return startBatch(job, ready.slice(0, BATCH_MAX), save);
+  }
   const next = scenes.findIndex(canRender);
   if (next >= 0) return unlessPaused('clips', () => renderScene(job, next, painted, save));
   const stop = paused.clips || paused.pictures;
@@ -335,6 +350,8 @@ async function step(job, save) {
   log(job, 'الفيديو جاهز 🎉');
 }
 
+/** Every scene opens on its own painted picture, instead of going on from the scene before. */
+const isPainted = (job) => config.engine === 'free' && job.input.mode !== 'flow' && job.plan.scenes.length > 1;
 const startsFromPhoto = (job, i) => i === 0 && !!job.input.imageFile;
 
 /** Draw the next missing character. Returns false when nobody is missing. */
@@ -413,6 +430,77 @@ async function stylize(job) {
   }
 }
 
+/** Send every ready scene to the Modal GPU at once: the model is loaded one time for all of them. */
+async function startBatch(job, ready, save) {
+  const { input, plan } = job;
+  const size = modalSize(input.resolution, input.aspect);
+  const stamp = Date.now().toString(36);
+  try {
+    const items = ready.map((i) => ({ i, raw: `raw-${i + 1}-${stamp}.mp4` }));
+    const clips = await Promise.all(items.map(async ({ i, raw }) => {
+      const scene = plan.scenes[i];
+      const start = openingPicture(job, i, isPainted(job));
+      const image = start && (await store.links([pathOf(job, start)])).get(pathOf(job, start));
+      if (start && !image) throw new Error('no link to the opening picture');
+      return { id: String(i), prompt: scene.prompt, seconds: scene.duration, ...size, image, upload: await store.uploadUrl(job.id, raw) };
+    }));
+    job.modal = { run: await gpu.render(clips), items };
+    for (const i of ready) plan.scenes[i].status = 'generating';
+    log(job, `تحريك ${ready.length} من المشاهد دفعة واحدة…`);
+  } catch (err) {
+    if (isBusy(err)) { // another video is using the GPU
+      await sleep(15_000);
+      return;
+    }
+    giveUpOnModal(job, err.message);
+  }
+  await save();
+}
+
+function giveUpOnModal(job, reason) {
+  console.error(`[${job.id}] Modal: ${reason}`);
+  job.modal = null;
+  job.modalFails = (job.modalFails || 0) + 1;
+  job.plan.scenes.forEach((s) => s.status === 'generating' && (s.status = 'pending'));
+  log(job, job.modalFails < MODAL_TRIES ? 'تعذّر جزء من الدفعة، سيُعاد' : 'المحرك السريع غير متاح الآن، سنكمل بالحصة المجانية');
+}
+
+/** Take the clips that are ready, one per call; wait a little when there are none yet. */
+async function collectBatch(job, save) {
+  const { run, items } = job.modal;
+  let state;
+  try {
+    state = await gpu.status(run);
+    job.modal.errors = 0;
+  } catch (err) {
+    job.modal.errors = (job.modal.errors || 0) + 1;
+    if (job.modal.errors >= 5) giveUpOnModal(job, err.message);
+    else await sleep(5000);
+    return;
+  }
+  const done = new Set(state.events.map((e) => e.done).filter(Boolean));
+  const item = items.find((x) => done.has(String(x.i)) && job.plan.scenes[x.i].status !== 'done');
+  if (item) {
+    const raw = await store.getFile(job.id, item.raw);
+    await finishScene(job, item.i, raw, isPainted(job));
+    job.plan.scenes[item.i].model = 'LTX-2.3';
+    await store.deleteFile(job.id, item.raw).catch(() => {});
+    return;
+  }
+  if (state.exitCode === null) return sleep(6000);
+  if (items.every((x) => job.plan.scenes[x.i].status === 'done')) job.modal = null;
+  else giveUpOnModal(job, JSON.stringify(state.events.filter((e) => e.failed)) + state.tail);
+  await save();
+}
+
+/** The picture a scene starts from, if any. */
+function openingPicture(job, i, painted) {
+  const { input, plan } = job;
+  if (plan.scenes[i].frame) return plan.scenes[i].frame;
+  if (startsFromPhoto(job, i)) return job.styledImage || input.imageFile;
+  return !painted && i > 0 ? `last-${i}.jpg` : null;
+}
+
 async function renderScene(job, i, painted, save) {
   const { input, plan } = job;
   const scene = plan.scenes[i];
@@ -421,9 +509,7 @@ async function renderScene(job, i, painted, save) {
   log(job, scene.source ? `تجهيز مقطعك للمشهد ${i + 1}…` : `تحريك المشهد ${i + 1}/${plan.scenes.length}…`);
   await save();
 
-  let startName = scene.frame || null;
-  if (!startName && startsFromPhoto(job, i)) startName = job.styledImage || input.imageFile;
-  else if (!startName && !painted && i > 0) startName = `last-${i}.jpg`;
+  const startName = openingPicture(job, i, painted);
   const image = startName && !scene.source ? await readPicture(pathOf(job, startName)) : null;
 
   const total = () => estimateCost(plan.scenes, input.resolution).seconds;
@@ -459,6 +545,14 @@ async function renderScene(job, i, painted, save) {
     if (!raw) return; // still rendering remotely: the next step keeps waiting for it
   }
 
+  await finishScene(job, i, raw, painted);
+}
+
+/** Fit a raw clip to the finished video's format and save it. */
+async function finishScene(job, i, raw, painted) {
+  const { input, plan } = job;
+  const scene = plan.scenes[i];
+  job.format ||= clipFormat(input.resolution, input.aspect, estimateCost(plan.scenes, input.resolution).seconds);
   if (!painted && i < plan.scenes.length - 1) {
     await store.putFile(job.id, `last-${i + 1}.jpg`, await lastFrame(raw), 'image/jpeg');
   }

@@ -83,6 +83,9 @@ function supabaseStore() {
     async getFile(id, name) {
       return Buffer.from(await ok(await (await connect()).storage.from(BUCKET).download(`${id}/${name}`)).arrayBuffer());
     },
+    async deleteFile(id, name) {
+      ok(await (await connect()).storage.from(BUCKET).remove([`${id}/${name}`]));
+    },
     /** paths: ["<id>/<name>"] → Map(path → temporary signed link) */
     async links(paths) {
       if (!paths.length) return new Map();
@@ -138,6 +141,7 @@ function localStore() {
     },
     listByStatus: async (status, limit) => (await localJobs()).filter((j) => j.status === status).slice(0, limit),
     uploadUrl: async (id, name) => `/api/jobs/${id}/upload/${name}`,
+    deleteFile: (id, name) => fs.rm(path.join(dir(id), name), { force: true }),
     deleteJob: (id) => fs.rm(dir(id), { recursive: true, force: true }),
     listCharacters: readCharacters,
     saveCharacter: async (character) => writeCharacters([character, ...(await readCharacters())]),
