@@ -6,7 +6,7 @@ import { ModalClient } from 'modal';
 import { config } from './config.js';
 
 const LTX_COMMIT = 'ae855f8538843825f9015a419cf4ba5edaf5eec2';
-const GPU = 'A100-80GB';
+export const GPUS = ['H100', 'A100-80GB'];
 const APP = 'animation-agent';
 
 let client;
@@ -48,8 +48,8 @@ export const downloadModels = async () => start('download', {
 });
 
 /** clips: [{id, prompt, seconds, width, height, image, upload}] */
-export const renderBatch = async (clips) => start('render', {
-  gpu: GPU, cpu: 4, memoryMiB: 32768, readOnly: true,
+export const renderBatch = async (clips, gpu = GPUS[0]) => start('render', {
+  gpu, cpu: 1, memoryMiB: 8192, readOnly: true, // it can use more when needed; a big reservation is billed even when idle
   timeoutMs: (8 + clips.length * 3) * 60_000, // a hard stop, so a hanging run cannot eat the credits
   secrets: [await modal().secrets.fromObject({ SPEC: JSON.stringify({ clips }) })],
 });
