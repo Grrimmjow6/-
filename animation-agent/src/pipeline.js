@@ -333,7 +333,9 @@ async function step(job, save) {
   }
   const next = scenes.findIndex(canRender);
   if (next >= 0) return unlessPaused('clips', () => renderScene(job, next, painted, save));
-  const stop = paused.clips || paused.pictures;
+  // An old refusal no longer matters once Modal has done that work.
+  const blocked = scenes.some((x, i) => needsFrame(x, i) || (open(x) && (x.source || x.motion !== 'mine')));
+  const stop = blocked && (paused.clips || paused.pictures);
   if (stop) throw new QuotaError(stop.message, stop.retryAt, stop.detail);
 
   const missing = scenes.flatMap((s, n) => (open(s) && s.motion === 'mine' && !s.source ? [n + 1] : []));

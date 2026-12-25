@@ -299,11 +299,17 @@ test('with Modal, all scenes are made in one batch, and a failed one falls back'
   assert.equal(job.plan.scenes[2].frame, 'frame-3-t1.jpg');
   brokenPicture = null;
 
+  // The free quota said no before Modal did the work: that must not hold back the finished video.
+  const e = await createPlan({ idea: 'x', totalSeconds: 9, sceneCount: 3 });
+  await startProduction(e.id);
+  await store.saveJob({ ...(await store.getJob(e.id)), paused: { pictures: { message: 'q', retryAt: Date.now() + 3600_000 } } });
+  assert.equal((await runJob(e.id, { budget: Infinity })).status, 'done');
+
   // Short videos do not start the big GPU.
   batches.length = 0;
   const c = await createPlan({ idea: 'x', totalSeconds: 6, sceneCount: 2 });
   await startProduction(c.id);
   assert.equal((await runJob(c.id, { budget: Infinity })).status, 'done');
   assert.equal(batches.length, 0);
-  for (const x of [a, b, c, d]) await store.deleteJob(x.id);
+  for (const x of [a, b, c, d, e]) await store.deleteJob(x.id);
 });
