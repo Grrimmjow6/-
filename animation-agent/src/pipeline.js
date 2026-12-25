@@ -535,6 +535,10 @@ async function collectBatch(job, save) {
     else await sleep(5000);
     return;
   }
+  // The log arrives a few seconds late: a run without its last line may only look unfinished.
+  if (state.exitCode !== null && !state.events.some((e) => e.finished) && (job.modal.late = (job.modal.late || 0) + 1) <= 4) {
+    state.exitCode = null;
+  }
   const done = new Set(state.events.map((e) => e.done).filter(Boolean));
   if (job.modal.kind === 'pictures') return collectPictures(job, state, done, save);
   const item = items.find((x) => done.has(String(x.i)) && job.plan.scenes[x.i].status !== 'done');

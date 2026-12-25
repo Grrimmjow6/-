@@ -235,6 +235,11 @@ test('with Modal, all scenes are made in one batch, and a failed one falls back'
   gpu.render = async (clips) => { batches.push(clips); return `run-${batches.length}`; };
   const paints = [];
   gpu.paint = async (pictures) => { paints.push(pictures); return `paint-${paints.length}`; };
+  let polls = 0;
+  const finish = (events) => { // the first look comes before the log is complete
+    if (polls++ % 2 === 0) return { exitCode: 0, events: events.slice(0, 1), tail: '' };
+    return { exitCode: 0, events: [...events, { finished: true }], tail: '' };
+  };
   let broken = [];
   let brokenPicture = null;
   gpu.status = async (run) => {
@@ -246,7 +251,7 @@ test('with Modal, all scenes are made in one batch, and a failed one falls back'
         await store.putFile(id, name, await mockImage({ width: 64, height: 64 }), 'image/jpeg');
         events.push({ done: p.id });
       }
-      return { exitCode: 0, events, tail: '' };
+      return finish(events);
     }
     const clips = batches[run.split('-')[1] - 1];
     const events = [];
@@ -256,7 +261,7 @@ test('with Modal, all scenes are made in one batch, and a failed one falls back'
       if ((await store.getJob(id)).plan.scenes[c.id].status !== 'done') await store.putFile(id, name, await mockClip({ seconds: c.seconds, width: 320, height: 180 }), 'video/mp4');
       events.push({ done: c.id });
     }
-    return { exitCode: 0, events, tail: '' };
+    return finish(events);
   };
 
   const a = await createPlan({ idea: 'x', totalSeconds: 9, sceneCount: 3 });
