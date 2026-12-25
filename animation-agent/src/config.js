@@ -42,6 +42,10 @@ export const MAX_CAST = 3;
 
 const directors = list(env.DIRECTOR_MODELS);
 
+// The two halves of the Modal key are easy to paste with extra text or in each other's box.
+const modalKey = (prefix) =>
+  `${env.MODAL_TOKEN_ID || ''}\n${env.MODAL_TOKEN_SECRET || ''}`.match(new RegExp(`(?<![A-Za-z0-9])${prefix}-[A-Za-z0-9]+`))?.[0] || '';
+
 export const config = {
   root,
   dataDir: path.join(root, 'data'),
@@ -51,8 +55,8 @@ export const config = {
   apiKey: env.OPENROUTER_API_KEY || '',
   apiOrigin: 'https://openrouter.ai',
   hfToken: env.HF_TOKEN || '',
-  modalTokenId: env.MODAL_TOKEN_ID || '',
-  modalTokenSecret: env.MODAL_TOKEN_SECRET || '',
+  modalTokenId: modalKey('ak'),
+  modalTokenSecret: modalKey('as'),
   videoModel: env.VIDEO_MODEL || 'alibaba/happywan',
   // In free mode anything that is not a ":free" model is dropped, so it can never bill.
   directorModels:

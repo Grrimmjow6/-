@@ -10,7 +10,13 @@ const GPU = 'A100-80GB';
 const APP = 'animation-agent';
 
 let client;
-const modal = () => (client ||= new ModalClient({ tokenId: config.modalTokenId, tokenSecret: config.modalTokenSecret }));
+const shape = (v = '') => `${v.length} حرف، ${/^a[ks]-/.test(v.trim()) ? `يبدأ بـ ${v.trim().slice(0, 3)}` : 'بداية غير متوقعة'}`; // never the value itself
+function modal() {
+  if (!config.modalTokenId || !config.modalTokenSecret) {
+    throw new Error(`مفتاح Modal غير مكتمل. MODAL_TOKEN_ID: ${shape(process.env.MODAL_TOKEN_ID)}. MODAL_TOKEN_SECRET: ${shape(process.env.MODAL_TOKEN_SECRET)}`);
+  }
+  return (client ||= new ModalClient({ tokenId: config.modalTokenId, tokenSecret: config.modalTokenSecret }));
+}
 
 const image = () => modal().images.fromRegistry('python:3.11-slim')
   .dockerfileCommands(['RUN apt-get update && apt-get install -y --no-install-recommends git libgl1 libglib2.0-0 && pip install --no-cache-dir uv'])
