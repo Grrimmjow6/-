@@ -280,7 +280,7 @@ export const S04: React.FC = () => {
     <>
       <Beat from={0} to={2.55}>
         <Dark src="img/phones1.jpg" at={0} k={0.4} />
-        <Center><Line text="ليش وقفوا يتفرجون؟" at={0.8} size={150} color={C.white} /></Center>
+        <Center><Line text="ليش واقفين يتفرجون…" at={0} size={150} color={C.white} /><Pop at={1.2}><H size={120} color="#FFB3BD" style={{ marginTop: 24 }}>ومحّد سوّى شي؟</H></Pop></Center>
       </Beat>
       <Beat from={2.6} to={6.7}>
         <Center><Pop at={2.7}><H size={64} color={C.mute}>🧠 علم النفس عنده اسم لهالشي</H></Pop><Pop at={5.05} from={1.5}><H size={180}><Mark at={5.1} color={C.teal}>تأثير المتفرج</Mark></H></Pop><Pop at={5.7}><div style={{ fontFamily: "Georgia, serif", fontStyle: "italic", fontSize: 56, color: C.mute, marginTop: 20 }}>The Bystander Effect</div></Pop></Center>

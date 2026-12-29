@@ -90,6 +90,8 @@ const Episode: React.FC = () => {
         </Sequence>
       ))}
       <Sequence from={fr(FULL.titleAt)} durationInFrames={fr(TITLE)} name="title"><S.Title /><Sfxs list={S.TitleSfx} /></Sequence>
+      {/* pickup line: starts just before section 04 so it fits ahead of the next sentence */}
+      <Sequence from={fr(SECTION_STARTS["04"] - 0.3)}><Audio src={staticFile("voice/04q.mp3")} /></Sequence>
       <Audio src={staticFile("music2/bed.mp3")} volume={FULL.music} />
     </AbsoluteFill>
   );
