@@ -4,7 +4,7 @@ import { AbsoluteFill, Img, staticFile } from "remotion";
 import { C, F, Beat, Card, Center, Line, Mark, Photo, Stamp, Chip, Count, useIn, useT, ramp, Reply, Verse } from "./kit";
 import { H, Pop, Seal, Src, Parchment, Tag, Vid, Sfx } from "./ui";
 
-const Dark: React.FC<{ src: string; at: number; k?: number; origin?: string; filter?: string }> = ({ src, at, k = 0.55, origin, filter }) => (
+export const Dark: React.FC<{ src: string; at: number; k?: number; origin?: string; filter?: string }> = ({ src, at, k = 0.55, origin, filter }) => (
   <>
     <AbsoluteFill style={{ filter }}><Photo src={src} at={at} zoom={0.12} origin={origin} /></AbsoluteFill>
     <AbsoluteFill style={{ background: `rgba(12,15,20,${k})` }} />
@@ -12,7 +12,7 @@ const Dark: React.FC<{ src: string; at: number; k?: number; origin?: string; fil
 );
 
 /** Word with a red line drawn through it at `at`. */
-const Strike: React.FC<{ at: number; children: React.ReactNode }> = ({ at, children }) => {
+export const Strike: React.FC<{ at: number; children: React.ReactNode }> = ({ at, children }) => {
   const p = ramp(useT(), at, at + 0.35);
   return (
     <span style={{ position: "relative", display: "inline-block", opacity: 1 - p * 0.35 }}>
@@ -23,7 +23,7 @@ const Strike: React.FC<{ at: number; children: React.ReactNode }> = ({ at, child
 };
 
 /** Text typed one letter at a time (whole string stays one run so Arabic letters join). */
-const Typed: React.FC<{ text: string; at: number; dur: number }> = ({ text, at, dur }) => {
+export const Typed: React.FC<{ text: string; at: number; dur: number }> = ({ text, at, dur }) => {
   const t = useT();
   const n = Math.round(text.length * Math.min(1, Math.max(0, (t - at) / dur)));
   return <span>{text.slice(0, n)}<span style={{ opacity: Math.sin(t * 9) > 0 ? 1 : 0 }}>|</span></span>;
@@ -49,14 +49,14 @@ export const Man: React.FC<{ h?: number; phone?: number; thobe?: string; cloth?:
     </svg>
   );
 };
-const Row: React.FC<{ n: number; h: number; phone: (i: number) => number; night?: boolean; bare?: boolean; op?: (i: number) => number; gap?: number; bottom?: number }> = ({ n, h, phone, night, bare, op = () => 1, gap = -30, bottom = -40 }) => (
+export const Row: React.FC<{ n: number; h: number; phone: (i: number) => number; night?: boolean; bare?: boolean; op?: (i: number) => number; gap?: number; bottom?: number }> = ({ n, h, phone, night, bare, op = () => 1, gap = -30, bottom = -40 }) => (
   <div style={{ position: "absolute", bottom, left: 0, right: 0, display: "flex", justifyContent: "center", gap }}>
     {Array.from({ length: n }, (_, i) => <div key={i} style={{ opacity: op(i), transform: `translateY(${(i * 37) % 50}px)` }}><Man h={h + ((i * 53) % 60)} phone={phone(i)} night={night} bare={bare} /></div>)}
   </div>
 );
 
 /** Balance; tilt in degrees, positive = right pan down. */
-const Scale: React.FC<{ tilt: number; left: string; right: string; w?: number }> = ({ tilt, left, right, w = 900 }) => {
+export const Scale: React.FC<{ tilt: number; left: string; right: string; w?: number }> = ({ tilt, left, right, w = 900 }) => {
   const a = (tilt * Math.PI) / 180, r = w * 0.38, dy = Math.sin(a) * r, dx = Math.cos(a) * r;
   const pan = (sx: number, sy: number, label: string) => (
     <div style={{ position: "absolute", left: w / 2 + sx - 190, top: 70 + sy, width: 380, textAlign: "center" }}>
@@ -227,7 +227,7 @@ export const S02: React.FC = () => {
 export const S02sfx: Sfx[] = [[0.3, "slide"], [3.0, "pop"], [5.6, "marker"], [6.75, "whoosh"], [10.5, "pop"], [11.8, "stamp", 0.9], [12.9, "slide"], [14.2, "marker"], [14.9, "slide"], [16.3, "marker"], [17.3, "page"], [21.0, "pop", 0.35], [27.5, "marker"], [29.1, "boom", 0.6], [30.2, "page"], [39.3, "whoosh"], [41.7, "page"], [43.2, "marker"], [44.5, "stamp", 0.8]];
 
 /* ───────── 03 · The law ───────── */
-const LAW = [
+export const LAW = [
   "نظام مكافحة جريمة التحرش",
   "المادة الأولى: كل قول أو فعل أو إشارة ذات مدلول جنسي، تصدر من شخص تجاه أي شخص آخر…",
   "المادة الثالثة: لكل من اطلع على حالة تحرش إبلاغ الجهات المختصة…",
