@@ -3,6 +3,7 @@ import { AbsoluteFill, Audio, Img, Composition, continueRender, delayRender, Seq
 import { Paper } from "./kit";
 import * as S from "./lime";
 import * as V from "./lime_v";
+import { StyleTest, STYLE_LEN } from "./styletest";
 import WORDS from "./words.json";
 import { C, F } from "./kit";
 
@@ -179,6 +180,7 @@ const PartV: React.FC<{ pid: string }> = ({ pid }) => {
     </AbsoluteFill>
   );
 };
+const StyleTestC: React.FC = () => { useFonts(); return <StyleTest />; };
 const Part1: React.FC = () => <PartV pid="Part1" />;
 const Part2: React.FC = () => <PartV pid="Part2" />;
 
@@ -186,6 +188,7 @@ export const SECTION_STARTS = Object.fromEntries(FULL.placed.map((p) => [p.id, p
 export const RemotionRoot: React.FC = () => (
   <>
     <Composition id="Episode" component={Episode} durationInFrames={Math.round(FULL.total * FPS)} fps={FPS} width={1920} height={1080} />
+    <Composition id="StyleTest" component={StyleTestC} durationInFrames={Math.round(STYLE_LEN * FPS)} fps={FPS} width={1080} height={1920} />
     <Composition id="Part1" component={Part1} durationInFrames={Math.round(VPLANS.Part1.total * FPS)} fps={FPS} width={1080} height={1920} />
     <Composition id="Part2" component={Part2} durationInFrames={Math.round(VPLANS.Part2.total * FPS)} fps={FPS} width={1080} height={1920} />
   </>
