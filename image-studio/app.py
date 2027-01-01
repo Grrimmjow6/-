@@ -527,10 +527,12 @@ def render(job, text, chars, size="auto", shot="auto", light="auto", seed=None, 
             for n in range(2):
                 job.step(f"Applying {i + 1} of 2 characters" + (", correcting the clothes" if n else ""))
                 take = img.copy()
-                extra = [look_unit(refs[i][1], 0.45)] if refs[i][1] is not None else []
-                redraw(job, take, fit_box(cx, y1 + h * 2.1, w, w * 1.5, img), (512, 768),
-                       f"RAW photo, {person(chars[i])}, {scene}, {glow}, sharp focus {FACEID_LORA}",
-                       [face_unit(refs[i][0], likeness)] + extra, seed + 10 + i + n * 100, 0.68, False)
+                # The second take trusts the words instead of the full-look picture, which may carry the wrong colour.
+                extra = [look_unit(refs[i][1], 0.45)] if refs[i][1] is not None and n == 0 else []
+                about = person(chars[i]).replace(":1.2)", ":1.5)") if n else person(chars[i])
+                redraw(job, take, fit_box(cx, y1 + h * 1.7, w, w * 1.5, img), (512, 768),
+                       f"RAW photo, {about}, {scene}, {glow}, sharp focus {FACEID_LORA}",
+                       [face_unit(refs[i][0], likeness)] + extra, seed + 10 + i + n * 100, 0.78 if n else 0.68, False)
                 score = clothes_score(take, (x1, y1, x2, y2), chars[i].get("outfit", ""))
                 takes.append((1 if score is None else score, -n, take))
                 if score is None or score >= 0.35:
@@ -775,7 +777,7 @@ def make_look(job, c):
     tries = []
     for n in range(3):
         job.step(f"Full look, try {n + 1}")
-        img = draw(job, f"(full body shot:1.4) of a {person(c)}, standing, facing the camera, (legs and shoes visible:1.3), head to toe, seen from a distance, plain white background, "
+        img = draw(job, f"(full body shot:1.4) of a {person(c).replace(':1.2)', f':{1.2 + n * .15:.2f})')}, standing, facing the camera, (legs and shoes visible:1.3), head to toe, seen from a distance, plain white background, "
                         f"sharp focus {FACEID_LORA}", (512, 832), random.randrange(2 ** 31), [face_unit(face, 0.5)], avoid=", cropped, close-up, out of frame")
         found = faces.find(img)
         score = clothes_score(img, found[0][0], c["outfit"]) if found and c.get("outfit") else (1 if found else 0)
