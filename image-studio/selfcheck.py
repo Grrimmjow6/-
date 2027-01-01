@@ -70,7 +70,7 @@ try:
         elif step == "solo":
             call("stories", dict(title="Solo", characters=ids("Sam"), text="Sam drinks from a coffee cup in an old cafe\nSam runs down a rainy street at night, full body"))
         elif step == "duo":
-            call("stories", dict(title="Duo", characters=ids("Sam", "Lina"), size="landscape", text="Sam and Lina talk in a cozy cafe"))
+            call("stories", dict(title="Duo", characters=ids("Sam", "Lina"), text="Sam and Lina talk in a cozy cafe\nSam and Lina walk in a park in autumn\nLina and Sam argue in a kitchen"))
         finish()
     for s in call("state")["stories"]:
         print(s["title"], [(x["text"], x.get("match"), x.get("size"), x.get("note"), x["id"]) for x in s["scenes"]], s["id"])

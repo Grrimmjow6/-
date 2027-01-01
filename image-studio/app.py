@@ -306,12 +306,21 @@ def person(c, outfit=True):
     return ", ".join(x.strip() for x in parts + [c.get("extra")] if x and x.strip())
 
 
-def soft_mask(size, blur=0.12, ellipse=True):
-    w, h = size
+def soft_mask(box, whole, ellipse, blur=0.12):
+    """Blend mask that fades inside the picture but not along its border, where nothing is left to blend with."""
+    size = w, h = box[2] - box[0], box[3] - box[1]
     edge = int(min(w, h) * blur)
     mask = Image.new("L", size, 0)
     shape = ImageDraw.Draw(mask)
-    (shape.ellipse if ellipse else shape.rectangle)((edge, edge, w - edge, h - edge), fill=255)
+    if ellipse:
+        shape.ellipse((edge, edge, w - edge, h - edge), fill=255)
+    else:
+        mask = Image.new("L", (w + 4 * edge, h + 4 * edge), 0)
+        far = 2 * edge
+        ImageDraw.Draw(mask).rectangle((0 if box[0] <= 1 else far + edge, 0 if box[1] <= 1 else far + edge,
+                                        mask.width if box[2] >= whole[0] - 1 else far + w - edge,
+                                        mask.height if box[3] >= whole[1] - 1 else far + h - edge), fill=255)
+        return mask.filter(ImageFilter.GaussianBlur(edge / 2)).crop((far, far, far + w, far + h))
     return mask.filter(ImageFilter.GaussianBlur(edge / 2))
 
 
@@ -320,7 +329,7 @@ def redraw(job, img, box, size, prompt, units, seed, denoise, ellipse):
     box = [int(round(v)) for v in box]
     part = img.crop(box)
     new = draw(job, prompt, size, seed, units, part, denoise).resize(part.size, Image.LANCZOS)
-    img.paste(new, box[:2], soft_mask(part.size, ellipse=ellipse))
+    img.paste(new, box[:2], soft_mask(box, img.size, ellipse))
 
 
 def fit_box(cx, cy, w, h, img):
@@ -347,7 +356,9 @@ def render(job, text, chars, size="portrait", shot="auto", light="auto", seed=No
     scene = without_names(text, chars)
     who = " and ".join(person(c) for c in chars)
     if len(chars) == 2:
-        who = f"two people side by side, on the left a {person(chars[0])}, on the right a {person(chars[1])}"
+        # Hair and clothes come later, one person at a time; named here they would swap between the two.
+        plain = [f"{c.get('age') or 30} year old {c.get('gender', 'man')}" for c in chars]
+        who = f"two people sitting or standing apart, on the left a {plain[0]}, on the right a {plain[1]}"
     prompt = ", ".join(x for x in ("RAW photo", SHOTS.get(shot, ""), f"({scene}:1.3)" if chars else scene, who, LIGHTS.get(light, ""),
                                    "realistic skin texture, sharp focus, film grain, 50mm photo") if x)
     refs = [(Image.open(CHARS / c["id"] / "face.png").convert("RGB"),
@@ -385,7 +396,7 @@ def render(job, text, chars, size="portrait", shot="auto", light="auto", seed=No
                     cx = min(max((x1 + x2) / 2, left + w / 2), right - w / 2)
                     redraw(job, img, fit_box(cx, y1 + h * 2.1, w, w * 1.5, img), (512, 768),
                            f"RAW photo, {person(chars[i])}, {scene}, {LIGHTS.get(light, '')}, sharp focus {FACEID_LORA}",
-                           [face_unit(refs[i][0], likeness)], seed + 10 + i, 0.6, False)
+                           [face_unit(refs[i][0], likeness)], seed + 10 + i, 0.68, False)
         found = faces.find(img)
         for i, c in enumerate(chars):
             if i >= len(found):
