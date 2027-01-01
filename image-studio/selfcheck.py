@@ -73,6 +73,6 @@ try:
             call("stories", dict(title="Duo", characters=ids("Sam", "Lina"), text="Sam and Lina talk in a cozy cafe\nSam and Lina walk in a park in autumn\nLina and Sam argue in a kitchen"))
         finish()
     for s in call("state")["stories"]:
-        print(s["title"], [(x["text"], x.get("match"), x.get("size"), x.get("note"), x["id"]) for x in s["scenes"]], s["id"])
+        print(s["title"], [(x["text"], x.get("match"), "clothes", x.get("clothes"), "hands", x.get("hands"), x.get("note"), x["id"]) for x in s["scenes"]], s["id"])
 finally:
     subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"], capture_output=True)

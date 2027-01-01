@@ -167,7 +167,7 @@ const OPTS=[
 const sel=(id,list,v)=>`<select id="${id}">${list.map(o=>`<option value="${o[0]}"${o[0]==v?' selected':''}>${o[1]}</option>`).join('')}</select>`;
 function optHTML(p){return OPTS.filter(o=>p=='img'||o[0]!='shot').map(([k,n,l,a])=>`<div class="field"><label for="${p}-${k}">${n}</label>${sel(p+'-'+k,l)}<span class="ar">${a}</span></div>`).join('')+
  `<div class="field"><label for="${p}-likeness">Likeness</label><input type="range" id="${p}-likeness" min=".5" max="1" step=".05" value=".8"><span class="ar">قوة الالتزام بملامح الشخصية. 0.8 هو الأفضل، والأعلى يقلل تنوع التعابير.</span></div>
- <label class="check"><input type="checkbox" id="${p}-best" checked><span>Best quality<span class="ar">يكبّر الصورة للضعف ويعيد رسم الوجه بدقة. لو طفيته يصير أسرع بكثير بس الملامح أضعف.</span></span></label>`}
+ <label class="check"><input type="checkbox" id="${p}-best" checked><span>Best quality<span class="ar">يفحص كل صورة ويصلحها: عدد الأشخاص، ألوان اللبس، الأصابع، والوجه. لو طفيته يصير أسرع بكثير بس بدون فحص.</span></span></label>`}
 $('storyOpts').innerHTML=optHTML('story');$('imgOpts').innerHTML=optHTML('img');
 const opts=p=>({size:$(p+'-size').value,shot:$(p+'-shot')?.value,light:$(p+'-light').value,likeness:+$(p+'-likeness').value,best:$(p+'-best').checked});
 
@@ -175,6 +175,8 @@ function tab(t){for(const x of ['story','characters','image'])$('tab-'+x).hidden
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 
 const grade=m=>!m?'':`<span class="tag${Math.min(...m)<.45?' warn':''}">Likeness: ${Math.min(...m)>=.6?'strong':Math.min(...m)>=.45?'good':'weak, try Redo'}</span>`;
+const checks=x=>{const t=[grade(x.match)];if(x.order?.length){if(x.clothes!=null)t.push(`<span class="tag${x.clothes<.2?' warn':''}">Clothes: ${x.clothes>=.35?'correct':x.clothes>=.2?'close':'check them'}</span>`);if(x.hands)t.push(`<span class="tag">Hands corrected: ${x.hands}</span>`)}return t.join(' ')};
+const fixes='<button data-fix="hands">Fix hands</button><button data-fix="face">Fix face</button>',fixHelp='<span class="ar">Fix hands: يصلح الأصابع بس. Fix face: يرجّع ملامح الشخصية بس. الباقي ما يتغير.</span>';
 const active=f=>S.jobs.find(j=>(j.state=='waiting'||j.state=='running')&&f(j));
 
 function picker(id,key,max){const set=cast[key];for(const x of [...set])if(!S.characters.some(c=>c.id==x))set.delete(x);
@@ -187,8 +189,8 @@ function draw(){
   $('charCards').innerHTML=S.characters.map(c=>{const j=active(j=>j.character==c.id);return `<article class="card"><div class="looks"><img src="${c.face}" alt="Face of ${esc(c.name)}" data-view>${c.look?`<img src="${c.look}" alt="Full look of ${esc(c.name)}" data-view>`:`<div class="blank">${j?'Drawing the full look':'No full look yet'}</div>`}</div>
     <h3 style="margin-top:10px">${esc(c.name)}</h3><p>${esc([c.age,c.height!='average'&&c.height,c.build!='average'&&c.build,c.gender,c.hair,c.facial_hair,c.outfit,c.extra].filter(Boolean).join(', '))}</p>
     <div class="row"><button data-edit="${c.id}">Edit</button><button data-look="${c.id}"${j?' disabled':''}>New look</button><button class="plain" data-del="${c.id}">Delete</button></div><span class="ar">New look: يعيد رسم صورته الكاملة لو اللبس ما عجبك.</span></article>`}).join('');
-  $('imgCards').innerHTML=S.images.map(i=>{const j=active(j=>j.item==i.id);return `<article class="card"><img class="main" src="${i.image}" alt="${esc(i.prompt)}" data-view loading="lazy"><p>${esc(i.prompt)}</p><p>${grade(i.match)} <span class="tag">${i.size.join(' × ')}</span> ${i.note?`<span class="warn">${esc(i.note)}</span>`:''}</p>
-    <div class="row"><button data-big="${i.id}">Bigger</button><button data-again="${i.id}">Reuse prompt</button><button class="plain" data-rm="${i.id}">Delete</button></div></article>`}).join('');
+  $('imgCards').innerHTML=S.images.map(i=>{const j=active(j=>j.item==i.id);return `<article class="card"><img class="main" src="${i.image}" alt="${esc(i.prompt)}" data-view loading="lazy"><p>${esc(i.prompt)}</p><p>${checks(i)} <span class="tag">${i.size.join(' × ')}</span> ${i.note?`<span class="warn">${esc(i.note)}</span>`:''}</p>
+    <div class="row" data-id="${i.id}">${fixes}<button data-big="${i.id}">Bigger</button><button data-again="${i.id}">Reuse prompt</button><button class="plain" data-rm="${i.id}">Delete</button></div>${fixHelp}</article>`}).join('');
   $('storyList').innerHTML=S.stories.length?`<h2 style="margin-top:44px">Your stories</h2><div class="grid">${S.stories.map(s=>{const p=s.scenes.find(x=>x.image);return `<article class="card">${p?`<img class="main" src="${p.image}" alt="" loading="lazy">`:'<div class="blank">Not drawn yet</div>'}<h3 style="margin-top:10px" dir="auto">${esc(s.title)}</h3><p>${s.scenes.filter(x=>x.image).length} of ${s.scenes.length} scenes ready</p><button data-open="${s.id}">Open</button></article>`}).join('')}</div>`:'';
   drawStory()}
 
@@ -198,11 +200,11 @@ function drawStory(){
   $('storyOpen').innerHTML=`<button class="plain" data-close>Back to all stories</button><h2 dir="auto">${esc(s.title)}</h2>
   <div class="row" style="margin-top:14px"><button data-export>Save as comic page</button><button class="plain" data-delstory>Delete story</button></div><span class="ar">Save as comic page: يجمع كل الصور مع الكلام في صفحة وحدة.</span>
   <div class="grid">${s.scenes.map((x,n)=>{const j=active(j=>j.scene==x.id);return `<article class="card" data-scene="${x.id}">${x.image?`<img class="main" src="${x.image}" alt="${esc(x.text)}" data-view loading="lazy">`:`<div class="blank">${j?esc(j.message):'Not drawn yet'}</div>`}
-   <p>${j&&x.image?`<span class="tag">${esc(j.message)}</span>`:grade(x.match)} ${x.note&&!j?`<span class="warn">${esc(x.note)}</span>`:''}</p>
+   <p>${j&&x.image?`<span class="tag">${esc(j.message)}</span>`:checks(x)} ${x.note&&!j?`<span class="warn">${esc(x.note)}</span>`:''}</p>
    <div class="field"><label for="t${x.id}">Scene ${n+1}</label><textarea id="t${x.id}" data-k="text" dir="auto" style="min-height:84px">${esc(x.text)}</textarea><span class="ar">عدّل الوصف ثم اضغط Redo.</span></div>
    <div class="field"><label for="c${x.id}">Caption</label><input id="c${x.id}" data-k="caption" dir="auto" value="${esc(x.caption)}"><span class="ar">الكلام اللي يطلع تحت الصورة في القصة، عربي أو إنجليزي.</span></div>
    <div class="field"><label for="s${x.id}">Camera</label>${sel('s'+x.id,OPTS[1][2],x.shot).replace('<select','<select data-k="shot"')}</div>
-   <div class="row"><button data-redo${j?' disabled':''}>Redo</button><button data-bigger${j||!x.image?' disabled':''}>Bigger</button><button class="plain" data-rmscene>Delete</button></div><span class="ar">Redo: يرسم المشهد من جديد. Bigger: يكبّر الصورة للضعف بتفاصيل أكثر.</span></article>`}).join('')}</div>
+   <div class="row"><button data-redo${j?' disabled':''}>Redo</button>${x.image&&!j?fixes:''}<button data-bigger${j||!x.image?' disabled':''}>Bigger</button><button class="plain" data-rmscene>Delete</button></div><span class="ar">Redo: يرسم المشهد من جديد. Bigger: يكبّر الصورة للضعف بتفاصيل أكثر.</span>${x.image?fixHelp:''}</article>`}).join('')}</div>
   <div class="field" style="margin-top:36px"><label for="moreText">Add a scene</label><textarea id="moreText" dir="auto" style="min-height:84px"></textarea><span class="ar">مشهد جديد بنفس الشخصيات يضاف لآخر القصة.</span></div><button data-more>Add scene</button>`}
 
 $('storyOpen').onchange=async e=>{const k=e.target.dataset.k;if(k)await api(`stories/${openStory}/scenes/${e.target.closest('[data-scene]').dataset.scene}`,{[k]:e.target.value})};
@@ -211,6 +213,7 @@ $('storyOpen').onclick=async e=>{const b=e.target.closest('button');if(!b)return
   if('export'in d)return comic(S.stories.find(x=>x.id==openStory));
   if('redo'in d)await api(base,{redo:true,text:v('text'),shot:v('shot'),caption:v('caption')});
   if('bigger'in d)await api(base,{bigger:true});
+  if(d.fix)await api(base+'/fix',{what:d.fix});
   if('rmscene'in d){if(!confirm('Delete this scene?'))return;await api(base,null,'DELETE')}
   if('delstory'in d){if(!confirm('Delete the whole story?'))return;await api('stories/'+openStory,null,'DELETE');openStory=null}
   if('more'in d)await api(`stories/${openStory}/scenes`,{text:$('moreText').value});
@@ -221,6 +224,7 @@ press($('storyGo'),async()=>{const s=await api('stories',{title:$('storyTitle').
 press($('imgGo'),async()=>{await api('image',{prompt:$('imgText').value,characters:[...cast.img],pose,...opts('img')});toast('Started. The picture will appear below.');refresh()});
 $('imgCards').onclick=async e=>{const d=e.target.closest('button')?.dataset;if(!d)return;
   if(d.big)await api(`images/${d.big}/bigger`,{});
+  if(d.fix)await api(`images/${e.target.closest('[data-id]').dataset.id}/fix`,{what:d.fix});
   if(d.again){$('imgText').value=S.images.find(i=>i.id==d.again).prompt;scrollTo(0,0);return}
   if(d.rm){if(!confirm('Delete this picture?'))return;await api('images/'+d.rm,null,'DELETE')}refresh()};
 upload('poseBtn','poseFile',d=>{pose=d;show('posePic',d);$('poseClear').hidden=false});
