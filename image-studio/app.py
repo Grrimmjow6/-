@@ -603,7 +603,7 @@ def render(job, text, chars, size="auto", shot="auto", light="auto", seed=None, 
     seed += n * 1000
     report = dict(seed=seed, note=note, match=None, hands=None, clothes=None, order=[c["id"] for c in chars])
     if not best:
-        report["match"] = likeness_of(img, refs) if chars else None
+        report.update(match=likeness_of(img, refs), faces=face_places(img, chars)) if chars else None
         return img, report
     job.step("Adding detail")
     img = enlarge(img)
@@ -647,7 +647,14 @@ def render(job, text, chars, size="auto", shot="auto", light="auto", seed=None, 
             again = likeness_of(second, refs)
             if again and min(again) > min(report["match"]):
                 img, report["match"] = second, again
+        report["faces"] = face_places(img, chars)
     return img, report
+
+
+def face_places(img, chars):
+    """Face boxes as fractions of the picture, left to right like report["order"]; the comic page aims speech bubbles with them."""
+    size = (img.width, img.height) * 2
+    return [[round(float(v) / n, 4) for v, n in zip(f[0], size)] for f in faces.find(img)[:len(chars)]]
 
 
 # ---------------------------------------------------------------- job queue (one picture at a time)
@@ -1059,6 +1066,31 @@ def delete_image(item: str):
 lock = threading.Lock()
 
 
+def split_speech(line, names):
+    """Take quoted words out of a scene line: 'Sara looks back "Who is there?"' -> ('Sara looks back', 'Sara: Who is there?')."""
+    speech, rest, at = [], "", 0
+    for m in re.finditer(r'"([^"]+)"|\u201c([^\u201d]+)\u201d', line):
+        rest += line[at:m.start()]
+        at = m.end()
+        # whoever was named last before the quote is speaking
+        said = [(x.end(), n) for n in names for x in re.finditer(rf"(?<!\w){re.escape(n)}(?!\w)", rest, re.I)]
+        speech.append((max(said)[1] + ": " if said else "") + (m[1] or m[2]).strip())
+        rest = re.sub(r"(?:\s*\b(?:says|said|asks|shouts|whispers|replies)\b\s*[,:]?|\s*:)\s*$", " ", rest)
+    rest = re.sub(r"\s+", " ", rest + line[at:]).strip(" ,")
+    for n in names:  # "... in the street. Lina" -> the name only introduced the quote
+        rest = re.sub(rf"(?<=[.!?])\s*{re.escape(n)}$", "", rest, flags=re.I)
+    return (rest, "\n".join(speech)) if speech else (line, "")
+
+
+def new_scenes(lines, chars):
+    names = [c["name"] for c in (read_json(CHARS / i / "info.json") for i in chars) if c]
+    out = []
+    for line in lines:
+        text, speech = split_speech(line, names)
+        out.append(dict(id=new_id(), text=text or line, speech=speech, caption="", shot="auto"))
+    return out
+
+
 def cast(story, scene):
     """Who is in this scene: the characters it names, otherwise the whole cast (two at most)."""
     everyone = [read_json(CHARS / c / "info.json") for c in story["characters"]]
@@ -1099,7 +1131,7 @@ def make_story(body: dict):
         raise HTTPException(400, "Choose at least one character")
     s = dict(id=new_id(), created=time.time(), title=str(body.get("title") or "My story").strip()[:100], characters=chars,
              options={k: v for k, v in options(body).items() if k != "shot"},
-             scenes=[dict(id=new_id(), text=x, caption="", shot="auto") for x in lines])
+             scenes=new_scenes(lines, chars))
     write_json(STORIES / s["id"] / "info.json", s)
     for scene in s["scenes"]:
         queue_scene(s, scene)
@@ -1111,9 +1143,9 @@ def add_scene(item: str, body: dict):
     text = str(body.get("text", "")).strip()[:1500]
     if not text:
         raise HTTPException(400, "Write what happens in the scene")
-    scene = dict(id=new_id(), text=text, caption="", shot="auto")
     with lock:
         s = load(STORIES, item)
+        scene = new_scenes([text], s["characters"])[0]
         s["scenes"].append(scene)
         write_json(STORIES / item / "info.json", s)
     return queue_scene(s, scene)
@@ -1125,7 +1157,7 @@ def change_scene(item: str, scene: str, body: dict):
     mine = next((x for x in s["scenes"] if x["id"] == scene), None)
     if not mine:
         raise HTTPException(404, "Not found")
-    update_scene(item, scene, **{k: str(body[k]).strip()[:1500] for k in ("text", "caption", "shot") if k in body})
+    update_scene(item, scene, **{k: str(body[k]).strip()[:1500] for k in ("text", "speech", "caption", "shot") if k in body})
     if body.get("redo"):
         return queue_scene(s, dict(mine, text=body.get("text", mine["text"])))
     if body.get("bigger"):

@@ -66,8 +66,8 @@ dialog{border:0;border-radius:16px;padding:22px;width:min(560px,calc(100vw - 24p
     <div class="field"><b>Who is in it?</b><div class="pick" id="storyCast"></div>
       <span class="ar">اختر شخصيات القصة. كل صورة تتحمل شخصيتين كحد أقصى.</span></div>
     <div class="field"><label for="storyText">Scenes</label>
-      <textarea id="storyText" dir="auto" placeholder="Sam walks into an old coffee shop&#10;Sam reads a letter, looking shocked&#10;Sam runs down the street at night"></textarea>
-      <span class="ar">كل سطر = صورة وحدة. اكتب اسم الشخصية داخل السطر عشان تطلع فيه، وركز على حركة وحدة ومكان واحد في كل سطر.</span></div>
+      <textarea id="storyText" dir="auto" placeholder="Sam walks into an old coffee shop&#10;Sam reads a letter, looking shocked &quot;This cannot be true!&quot;&#10;Sam runs down the street at night"></textarea>
+      <span class="ar">كل سطر = صورة وحدة. اكتب اسم الشخصية داخل السطر عشان تطلع فيه، وركز على حركة وحدة ومكان واحد في كل سطر. الكلام بين علامتي تنصيص " " يطلع في فقاعة حوار.</span></div>
     <div class="field"><label for="storyTitle">Title</label><input id="storyTitle" dir="auto" maxlength="100">
       <span class="ar">اسم القصة، ويطلع فوق صفحة القصة المصورة. اختياري.</span></div>
     <details><summary>More options</summary><span class="ar">ما تحتاجها عادةً، الإعدادات الحالية هي الأدق.</span><div id="storyOpts"></div></details>
@@ -140,7 +140,7 @@ dialog{border:0;border-radius:16px;padding:22px;width:min(560px,calc(100vw - 24p
   <div class="field"><label for="pin">PIN</label><input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div><button class="go">Open</button></form></dialog>
 <dialog id="phoneBox"><h2>Use on your phone</h2><span class="ar">صوّر المربع بكاميرا الجوال. لازم الجوال والكمبيوتر على نفس الشبكة، والكمبيوتر صاحي.</span>
   <p><img id="qr" alt="QR code for the phone" style="width:min(280px,100%);display:block;margin:auto"></p><p id="phoneText" style="text-align:center;overflow-wrap:anywhere"></p><button id="phoneClose">Close</button></dialog>
-<dialog id="view"><img id="viewPic" alt="Full picture"><div class="row" style="margin-top:10px"><button id="viewClose">Close</button><a id="viewSave" download="picture.png"><button tabindex="-1">Save</button></a></div>
+<dialog id="view"><img id="viewPic" alt="Full picture"><div class="row" id="pager" style="margin-top:10px" hidden><button id="pagePrev">Back</button><span class="tag" id="pageNo"></span><button id="pageNext">Next</button></div><div class="row" style="margin-top:10px"><button id="viewClose">Close</button><a id="viewSave" download="picture.png"><button tabindex="-1">Save</button></a></div>
   <span class="ar">في الآيفون: اضغط مطولًا على الصورة ثم حفظ في الصور.</span></dialog>
 
 <script>
@@ -201,11 +201,12 @@ function drawStory(){
   const s=S.stories.find(x=>x.id==openStory);$('storyNew').hidden=!!s;$('storyOpen').hidden=!s;if(!s){openStory=null;return}
   if($('storyOpen').contains(document.activeElement)&&/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName))return;
   $('storyOpen').innerHTML=`<button class="plain" data-close>Back to all stories</button><h2 dir="auto">${esc(s.title)}</h2>
-  <div class="row" style="margin-top:14px"><button data-export>Save as comic page</button><button class="plain" data-delstory>Delete story</button></div><span class="ar">Save as comic page: يجمع كل الصور مع الكلام في صفحة وحدة.</span>
+  <div class="row" style="margin-top:14px"><button class="go" style="width:auto" data-export>Open comic pages</button><button class="plain" data-delstory>Delete story</button></div><span class="ar">Open comic pages: يرتب الصور كلوحات في صفحات كوميك مع فقاعات الحوار، وتقدر تحفظها.</span>
   <div class="grid">${s.scenes.map((x,n)=>{const j=active(j=>j.scene==x.id);return `<article class="card" data-scene="${x.id}">${x.image?`<img class="main" src="${x.image}" alt="${esc(x.text)}" data-view loading="lazy">`:`<div class="blank">${j?esc(j.message):'Not drawn yet'}</div>`}
    <p>${j&&x.image?`<span class="tag">${esc(j.message)}</span>`:checks(x)} ${x.note&&!j?`<span class="warn">${esc(x.note)}</span>`:''}</p>
    <div class="field"><label for="t${x.id}">Scene ${n+1}</label><textarea id="t${x.id}" data-k="text" dir="auto" style="min-height:84px">${esc(x.text)}</textarea><span class="ar">عدّل الوصف ثم اضغط Redo.</span></div>
-   <div class="field"><label for="c${x.id}">Caption</label><input id="c${x.id}" data-k="caption" dir="auto" value="${esc(x.caption)}"><span class="ar">الكلام اللي يطلع تحت الصورة في القصة، عربي أو إنجليزي.</span></div>
+   <div class="field"><label for="b${x.id}">Speech</label><textarea id="b${x.id}" data-k="speech" dir="auto" style="min-height:64px" placeholder="Sam: Who is there?">${esc(x.speech||'')}</textarea><span class="ar">كلام الشخصيات. كل سطر فقاعة، واكتب اسم المتكلم قبلها، مثل Sam: Hello. يتغير في الصفحة على طول بدون إعادة رسم.</span></div>
+   <div class="field"><label for="c${x.id}">Caption</label><input id="c${x.id}" data-k="caption" dir="auto" value="${esc(x.caption)}"><span class="ar">كلام الراوي، يطلع في مستطيل فوق الصورة. مثال: Later that night.</span></div>
    <div class="field"><label for="s${x.id}">Camera</label>${sel('s'+x.id,OPTS[1][2],x.shot).replace('<select','<select data-k="shot"')}</div>
    <div class="row"><button data-redo${j?' disabled':''}>Redo</button>${x.image&&!j?fixes:''}<button data-bigger${j||!x.image?' disabled':''}>Bigger</button><button class="plain" data-rmscene>Delete</button></div><span class="ar">Redo: يرسم المشهد من جديد. Bigger: يكبّر الصورة للضعف بتفاصيل أكثر.</span>${x.image?fixHelp:''}</article>`}).join('')}</div>
   <div class="field" style="margin-top:36px"><label for="moreText">Add a scene</label><textarea id="moreText" dir="auto" style="min-height:84px"></textarea><span class="ar">مشهد جديد بنفس الشخصيات يضاف لآخر القصة.</span></div><button data-more>Add scene</button>`}
@@ -214,7 +215,7 @@ $('storyOpen').onchange=async e=>{const k=e.target.dataset.k;if(k)await api(`sto
 $('storyOpen').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset,c=b.closest('[data-scene]'),base=c&&`stories/${openStory}/scenes/${c.dataset.scene}`,v=k=>c.querySelector(`[data-k=${k}]`).value;
   if('close'in d){openStory=null;draw();scrollTo(0,0);return}
   if('export'in d)return comic(S.stories.find(x=>x.id==openStory));
-  if('redo'in d)await api(base,{redo:true,text:v('text'),shot:v('shot'),caption:v('caption')});
+  if('redo'in d)await api(base,{redo:true,text:v('text'),shot:v('shot'),caption:v('caption'),speech:v('speech')});
   if('bigger'in d)await api(base,{bigger:true});
   if(d.fix)await api(base+'/fix',{what:d.fix});
   if('rmscene'in d){if(!confirm('Delete this scene?'))return;await api(base,null,'DELETE')}
@@ -256,25 +257,63 @@ $('charCards').onclick=async e=>{const d=e.target.closest('button')?.dataset;if(
   if(d.del){if(!confirm('Delete this character?'))return;await api('characters/'+d.del,null,'DELETE')}refresh()};
 
 // viewer, phone, login
-document.addEventListener('click',e=>{if('view'in e.target.dataset){$('viewPic').src=$('viewSave').href=e.target.src;$('view').showModal()}});
+document.addEventListener('click',e=>{if('view'in e.target.dataset){$('pager').hidden=true;$('viewSave').download='picture.png';$('viewPic').src=$('viewSave').href=e.target.src;$('view').showModal()}});
 $('viewClose').onclick=()=>$('view').close();$('phoneClose').onclick=()=>$('phoneBox').close();
 press($('phone'),async()=>{const p=await api('phone');$('qr').src='/api/phone.png?'+Date.now();$('phoneText').textContent=`${p.url}   PIN: ${p.pin}`;$('phoneBox').showModal()});
 $('login').oncancel=e=>e.preventDefault();
 $('loginForm').onsubmit=async e=>{e.preventDefault();try{await api('login',{pin:$('pin').value});$('login').close();refresh()}catch{}};
 press($('stop'),async()=>{if(confirm('Stop everything that is being drawn?'))await api('stop',{})});
 
-// one page with every scene; the browser draws the captions so Arabic is shaped correctly
+// comic pages: panels cropped around the faces, speech bubbles placed away from every face, drawn by the browser so Arabic is shaped correctly
+const FONT='"Comic Sans MS","Chalkboard SE","Comic Neue",system-ui,Tahoma,sans-serif';
+function wrapText(g,t,w){const out=[];let l='';for(const x of t.split(/\s+/).filter(Boolean)){if(l&&g.measureText(l+' '+x).width>w){out.push(l);l=x}else l=l?l+' '+x:x}return l?[...out,l]:out}
+function layout(cells){ // rows of one wide panel or two tall ones, then pages of about 9:16
+  const W=1600,G=14,H=2844,half=(W-3*G)/2,rows=[];
+  for(let i=0;i<cells.length;){const a=cells[i],b=cells[i+1];
+    if(a.wide||!b||b.wide){rows.push({c:[a],h:(W-2*G)*(a.wide?.7:.85)});i++}else{rows.push({c:[a,b],h:half*1.1});i+=2}}
+  const pages=[];let p=[],y=G;
+  for(const r of rows){if(p.length&&y+r.h+G>H*1.08){pages.push(p);p=[];y=G}p.push(r);y+=r.h+G}
+  if(p.length)pages.push(p);
+  return pages.map(p=>{const sum=p.reduce((a,r)=>a+r.h,0),k=(H-G*(p.length+1))/sum,z=k<1.3?k:1;let y=G;
+    const out=p.flatMap(r=>{const h=r.h*z,w=(W-G*(r.c.length+1))/r.c.length,o=r.c.map((c,i)=>({...c,x:G+i*(w+G),y,w,h}));y+=h+G;return o});return{W,H:y,panels:out}})}
+function drawPanel(g,a){
+  const {pic,x,y,w,h}=a,k=Math.max(w/pic.width,h/pic.height),sw=w/k,sh=h/k,F=(a.faces||[]).map(f=>[f[0]*pic.width,f[1]*pic.height,f[2]*pic.width,f[3]*pic.height]);
+  const mid=i=>F.length?(Math.min(...F.map(f=>f[i]))+Math.max(...F.map(f=>f[i+2])))/2:null,clamp=(v,m)=>Math.max(0,Math.min(v,m));
+  const sx=clamp((mid(0)??pic.width/2)-sw/2,pic.width-sw),sy=clamp((mid(1)??pic.height*.45)-sh*.42,pic.height-sh);
+  g.save();g.beginPath();g.rect(x,y,w,h);g.clip();g.drawImage(pic,sx,sy,sw,sh,x,y,w,h);
+  const faces=F.map(f=>[x+(f[0]-sx)*k,y+(f[1]-sy)*k,x+(f[2]-sx)*k,y+(f[3]-sy)*k]),taken=[],size=Math.round(Math.min(46,w/15));
+  g.textAlign='center';g.textBaseline='middle';
+  if(a.caption){g.font=`600 ${size*.85}px ${FONT}`;const L=wrapText(g,a.caption,w*.8),lh=size*1.15,bw=Math.max(...L.map(l=>g.measureText(l).width))+44,bh=L.length*lh+26;
+    g.fillStyle='#fff';g.strokeStyle='#111';g.lineWidth=4;g.fillRect(x+16,y+16,bw,bh);g.strokeRect(x+16,y+16,bw,bh);g.fillStyle='#111';
+    L.forEach((l,i)=>{g.direction=/[\u0600-\u06ff]/.test(l)?'rtl':'ltr';g.fillText(l,x+16+bw/2,y+16+13+lh*(i+.5))});taken.push([x+16,y+16,x+16+bw,y+16+bh])}
+  const over=(a,b)=>Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));
+  let lastY=y;
+  for(const s of a.speech){
+    g.font=`700 ${size}px ${FONT}`;const L=wrapText(g,s.text,w*(s.text.length>60?.5:.36)),lh=size*1.25,tw=Math.max(...L.map(l=>g.measureText(l).width)),th=L.length*lh,rx=tw/2*1.22+26,ry=th/2*1.3+24;
+    const f=faces[s.face]||null,mouth=f?[(f[0]+f[2])/2,f[1]+(f[3]-f[1])*.78]:null,heads=faces.map(f=>{const p=(f[2]-f[0])*.12;return[f[0]-p,f[1]-p*2,f[2]+p,f[3]+p]});
+    let best=null;for(let i=0;i<=14;i++)for(let j=0;j<=14;j++){const cx=x+rx+10+(w-2*rx-20)*i/14,cy=y+ry+10+(h-2*ry-20)*j/14,b=[cx-rx,cy-ry,cx+rx,cy+ry],area=4*rx*ry;
+      const cost=heads.reduce((t,q)=>t+over(b,q),0)/area*30+taken.reduce((t,q)=>t+over(b,q),0)/area*40+(mouth?Math.hypot(cx-mouth[0],cy-mouth[1])/w:0)*1.2+(cy-y)/h*.8+(cy<lastY?1.5:0);
+      if(!best||cost<best.cost)best={cost,cx,cy}}
+    const {cx,cy}=best;lastY=cy;taken.push([cx-rx,cy-ry,cx+rx,cy+ry]);
+    g.lineWidth=5;g.strokeStyle='#111';g.fillStyle='#fff';g.lineJoin='round';
+    const oval=()=>{g.beginPath();for(let t=0;t<=64;t++){const q=t/64*2*Math.PI,c=Math.cos(q),s=Math.sin(q),e=.78;g.lineTo(cx+rx*Math.sign(c)*Math.abs(c)**e,cy+ry*Math.sign(s)*Math.abs(s)**e)}g.closePath()};
+    oval();g.stroke();
+    if(mouth){const q=Math.atan2(mouth[1]-cy,mouth[0]-cx),d=Math.hypot(mouth[0]-cx,mouth[1]-cy),edge=1/Math.hypot(Math.cos(q)/rx,Math.sin(q)/ry),len=Math.min(edge+size*2.2,Math.max(edge+size*.7,d-(f[2]-f[0])*.55)),b=size*.42,ex=cx+Math.cos(q)*edge*.9,ey=cy+Math.sin(q)*edge*.9;
+      g.beginPath();g.moveTo(ex-Math.sin(q)*b,ey+Math.cos(q)*b);g.lineTo(cx+Math.cos(q)*len,cy+Math.sin(q)*len);g.lineTo(ex+Math.sin(q)*b,ey-Math.cos(q)*b);g.stroke();g.fill()}
+    oval();g.fill();g.fillStyle='#111';L.forEach((l,i)=>{g.direction=/[\u0600-\u06ff]/.test(l)?'rtl':'ltr';g.fillText(l,cx,cy-th/2+lh*(i+.5))})}
+  g.restore();g.strokeStyle='#111';g.lineWidth=4;g.strokeRect(x,y,w,h)}
+let pages=[],pageAt=0;
+function showPage(n){pageAt=n;const s=pages[n];$('viewPic').src=$('viewSave').href=s.url;$('viewSave').download=s.name;$('pager').hidden=pages.length<2;$('pageNo').textContent=`Page ${n+1} of ${pages.length}`;$('pagePrev').disabled=!n;$('pageNext').disabled=n==pages.length-1}
 async function comic(s){
   const list=s.scenes.filter(x=>x.image);if(!list.length)return toast('No scenes are ready yet');
   const pics=await Promise.all(list.map(x=>new Promise((ok,no)=>{const i=new Image;i.onload=()=>ok(i);i.onerror=no;i.src=x.image})));
-  const W=1600,G=32,cols=list.length>1?2:1,cw=(W-G*(cols+1))/cols,c=document.createElement('canvas'),g=c.getContext('2d'),font='500 32px system-ui,Tahoma,sans-serif';
-  const wrap=t=>{g.font=font;const out=[];let l='';for(const w of t.split(/\s+/).filter(Boolean)){if(l&&g.measureText(l+' '+w).width>cw-24){out.push(l);l=w}else l=l?l+' '+w:w}return l?[...out,l]:out};
-  const cells=list.map((x,i)=>({pic:pics[i],lines:wrap(x.caption||''),h:cw*pics[i].height/pics[i].width}));
-  let y=150;const rows=[];for(let i=0;i<cells.length;i+=cols){const r=cells.slice(i,i+cols),h=Math.max(...r.map(a=>a.h+(a.lines.length?a.lines.length*44+20:0)));rows.push([r,y]);y+=h+G}
-  const k=Math.min(1,Math.sqrt(16e6/(W*y)));c.width=W*k;c.height=y*k;g.scale(k,k);g.fillStyle='#fff';g.fillRect(0,0,W,y);g.fillStyle='#161616';g.textAlign='center';
-  g.font='800 60px system-ui,Tahoma,sans-serif';g.fillText(s.title,W/2,98,W-80);g.font=font;
-  for(const [r,top] of rows)r.forEach((a,i)=>{const x=G+i*(cw+G);g.drawImage(a.pic,x,top,cw,a.h);a.lines.forEach((l,n)=>{g.direction=/[\u0600-\u06ff]/.test(l)?'rtl':'ltr';g.fillText(l,x+cw/2,top+a.h+44+n*44)})});
-  c.toBlob(b=>{const u=URL.createObjectURL(b);$('viewPic').src=$('viewSave').href=u;$('viewSave').download='story.jpg';$('view').showModal()},'image/jpeg',.93)}
+  const cells=list.map((x,i)=>({pic:pics[i],wide:pics[i].width>pics[i].height*1.15,faces:x.faces,caption:x.caption||'',speech:(x.speech||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{
+    const who=S.characters.find(c=>l.toLowerCase().startsWith(c.name.toLowerCase()+':')),at=who&&x.order?x.order.indexOf(who.id):-1;return{text:who?l.slice(who.name.length+1).trim():l,face:at>=0?at:who?-1:0}}).filter(l=>l.text)}));
+  pages.forEach(p=>URL.revokeObjectURL(p.url));pages=[];
+  for(const p of layout(cells)){const c=document.createElement('canvas'),g=c.getContext('2d');c.width=p.W;c.height=p.H;g.fillStyle='#fff';g.fillRect(0,0,p.W,p.H);p.panels.forEach(a=>drawPanel(g,a));
+    const blob=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.94));pages.push({url:URL.createObjectURL(blob),name:`page-${pages.length+1}.jpg`})}
+  showPage(0);$('view').showModal()}
+$('pagePrev').onclick=()=>showPage(pageAt-1);$('pageNext').onclick=()=>showPage(pageAt+1);
 
 async function refresh(){S=await api('state');paint();draw()}
 function paint(){
