@@ -1,0 +1,849 @@
+"""Story Studio: a small phone-friendly page on top of a local Stable Diffusion Forge.
+
+Keeps characters (face + full look) and draws realistic story scenes with them.
+Console output stays ASCII: a Windows console may not be able to print Arabic.
+"""
+import atexit
+import base64
+import io
+import json
+import os
+import queue
+import random
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.request
+import uuid
+import webbrowser
+from pathlib import Path
+
+import numpy as np
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
+
+HERE = Path(__file__).resolve().parent
+ROOT = Path(os.environ.get("STUDIO_FORGE_ROOT", HERE.parent / "webui_forge_cu121_torch231"))
+WEBUI = ROOT / "webui"
+DATA = Path(os.environ.get("STUDIO_DATA", HERE.parent / "studio-data"))
+CHARS, STORIES, IMAGES = DATA / "characters", DATA / "stories", DATA / "images"
+PORT = int(os.environ.get("STUDIO_PORT", 7870))
+FORGE_PORT = int(os.environ.get("STUDIO_FORGE_PORT", 7861))
+FORGE = f"http://127.0.0.1:{FORGE_PORT}"
+CHECKPOINT = "RealisticVision51.safetensors"
+UPSCALER = "RealESRGAN_x4plus"
+NEGATIVE = ("nsfw, nude, cartoon, anime, 3d render, painting, drawing, lowres, worst quality, blurry, deformed, "
+            "bad anatomy, bad hands, extra fingers, extra limbs, extra arms, text, watermark")
+FACEID_LORA = "<lora:ip-adapter-faceid-plusv2_sd15_lora:0.6>"
+
+SIZES = {"portrait": (512, 768), "landscape": (768, 512), "square": (640, 640)}
+SHOTS = {
+    "auto": "", "close": "close-up portrait, head and shoulders", "medium": "medium shot, waist up",
+    "full": "full body shot, head to toe", "wide": "wide establishing shot, full body, environment visible",
+}
+LIGHTS = {
+    "auto": "", "day": "soft natural daylight", "golden": "golden hour, warm sunset light", "night": "night, moody practical lights",
+    "indoor": "warm indoor lighting", "dramatic": "dramatic cinematic lighting, strong shadows",
+}
+
+for folder in (CHARS, STORIES, IMAGES):
+    folder.mkdir(parents=True, exist_ok=True)
+
+
+# ---------------------------------------------------------------- small helpers
+
+def read_json(path, default=None):
+    try:
+        return json.loads(Path(path).read_text("utf-8"))
+    except FileNotFoundError:
+        return default
+
+
+def write_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=1), "utf-8")
+    tmp.replace(path)
+
+
+def decode(data):
+    """Picture from the browser (data URL) -> clean RGB image of a sane size."""
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(data.split(",", 1)[-1])))
+        img = ImageOps.exif_transpose(img).convert("RGB")
+    except Exception:
+        raise HTTPException(400, "That file is not a picture I can read")
+    img.thumbnail((1536, 1536), Image.LANCZOS)
+    return img
+
+
+def encode(img):
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def new_id():
+    return uuid.uuid4().hex[:12]
+
+
+def item_dir(base, item):
+    if not re.fullmatch(r"[0-9a-f]{12}", item or ""):
+        raise HTTPException(404, "Not found")
+    return base / item
+
+
+def load(base, item):
+    value = read_json(item_dir(base, item) / "info.json")
+    if value is None:
+        raise HTTPException(404, "Not found")
+    return value
+
+
+def url(path):
+    path = Path(path)
+    return f"/files/{path.relative_to(DATA).as_posix()}?v={int(path.stat().st_mtime * 1000)}" if path.exists() else None
+
+
+# ---------------------------------------------------------------- Forge
+
+class Forge:
+    ready = False
+    error = ""
+    process = None
+
+    def start(self):
+        if os.environ.get("STUDIO_NO_FORGE") != "1":
+            settings = read_json(WEBUI / "config.json", {})
+            settings.update(sd_model_checkpoint=CHECKPOINT, CLIP_stop_at_last_layers=1, control_net_unit_count=3)
+            settings.pop("sd_checkpoint_hash", None)
+            mine = DATA / "forge-config.json"  # the normal Forge page keeps its own settings
+            write_json(mine, settings)
+            env = dict(os.environ, SKIP_VENV="1", PYTHONIOENCODING="utf-8", TRANSFORMERS_CACHE=str(ROOT / "system" / "transformers-cache"))
+            env["PATH"] = os.pathsep.join([str(ROOT / "system" / "git" / "bin"), str(ROOT / "system" / "python"),
+                                           str(ROOT / "system" / "python" / "Scripts"), env["PATH"]])
+            self.log = open(DATA / "forge.log", "w", encoding="utf-8")
+            self.process = subprocess.Popen(
+                [sys.executable, "launch.py", "--api", "--port", str(FORGE_PORT), "--ui-settings-file", str(mine)],
+                cwd=WEBUI, env=env, stdout=self.log, stderr=subprocess.STDOUT)
+            atexit.register(self.stop)
+        threading.Thread(target=self.wait, daemon=True).start()
+
+    def stop(self):
+        if self.process and self.process.poll() is None:
+            subprocess.run(["taskkill", "/PID", str(self.process.pid), "/T", "/F"], capture_output=True)
+
+    def wait(self):
+        while True:
+            if self.process and self.process.poll() is not None:
+                self.error = "The image engine stopped. Close the window and start Story Studio again."
+                print(self.error, "Details:", DATA / "forge.log")
+                return
+            try:
+                self.call("/sdapi/v1/scripts", timeout=5)
+                time.sleep(float(os.environ.get("STUDIO_SETTLE", 10)))  # routes open slightly before their defaults exist
+                self.ready = True
+                print("Ready.")
+                return
+            except OSError:
+                time.sleep(2)
+
+    def call(self, path, body=None, timeout=1800):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(FORGE + path, data, {"Content-Type": "application/json"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(req, timeout=timeout) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(e.read().decode(errors="replace")[:300])
+
+
+forge = Forge()
+
+
+def unit(module, model, image, weight, end=1.0):
+    return dict(enabled=True, module=module, model=model, image=encode(image), weight=weight, guidance_end=end,
+                pixel_perfect=not model.startswith("ip-adapter"), resize_mode="Crop and Resize",
+                control_mode="Balanced", save_detected_map=False)
+
+
+model_names = {}
+
+
+def model(prefix):
+    if not model_names:
+        for name in forge.call("/controlnet/model_list")["model_list"]:
+            model_names[name] = name
+    found = next((n for n in model_names if n.startswith(prefix)), None)
+    if not found:
+        raise RuntimeError(f"Model {prefix} is missing")
+    return found
+
+
+def face_unit(image, weight):
+    return unit("InsightFace+CLIP-H (IPAdapter)", model("ip-adapter-faceid-plusv2_sd15"), image, weight)
+
+
+def look_unit(image, weight):
+    return unit("CLIP-ViT-H (IPAdapter)", model("ip-adapter-plus_sd15"), image, weight, 0.8)
+
+
+def pose_unit(image):
+    return unit("openpose_full", model("control_v11p_sd15_openpose"), image, 0.8, 0.9)
+
+
+def draw(job, prompt, size, seed, units=(), init=None, denoise=0.45, steps=30):
+    job.check()
+    body = dict(prompt=prompt, negative_prompt=NEGATIVE, steps=steps, sampler_name="DPM++ 2M", scheduler="Karras", cfg_scale=5,
+                width=size[0], height=size[1], seed=seed, save_images=False)
+    if units:
+        body["alwayson_scripts"] = {"ControlNet": {"args": list(units)}}
+    if init is not None:
+        body.update(init_images=[encode(init.resize(size, Image.LANCZOS))], denoising_strength=denoise)
+    result = forge.call("/sdapi/v1/txt2img" if init is None else "/sdapi/v1/img2img", body)
+    job.check()
+    return Image.open(io.BytesIO(base64.b64decode(result["images"][0]))).convert("RGB")
+
+
+def enlarge(img, scale=2):
+    result = forge.call("/sdapi/v1/extra-single-image", dict(image=encode(img), resize_mode=0, upscaling_resize=scale, upscaler_1=UPSCALER))
+    return Image.open(io.BytesIO(base64.b64decode(result["image"]))).convert("RGB")
+
+
+# ---------------------------------------------------------------- reading photos
+
+class Faces:
+    app = None
+    lock = threading.Lock()  # the web page and the drawing thread share one detector
+
+    def find(self, img):
+        """Faces left to right, as (box, identity vector)."""
+        with self.lock:
+            return self.search(img)
+
+    def search(self, img):
+        if self.app is None:
+            from insightface.app import FaceAnalysis
+            self.app = FaceAnalysis(name="buffalo_l", root=str(WEBUI / "models" / "insightface"), providers=["CPUExecutionProvider"])
+            self.app.prepare(ctx_id=0, det_size=(640, 640))
+        bgr = np.asarray(img.convert("RGB"))[:, :, ::-1].copy()
+        for size in (640, 448, 320, 192):  # a very large face is only found at a small search size
+            self.app.det_model.input_size = (size, size)
+            found = self.app.get(bgr)
+            if found:
+                break
+        found = sorted(found, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]), reverse=True)
+        if found:  # drop tiny background faces
+            widest = found[0].bbox[2] - found[0].bbox[0]
+            found = [f for f in found if f.bbox[2] - f.bbox[0] > widest * 0.35]
+        return sorted(((tuple(float(v) for v in f.bbox), f.normed_embedding) for f in found), key=lambda f: f[0][0])
+
+
+faces = Faces()
+
+TRAITS = {
+    "gender": {"man": "a photo of a man", "woman": "a photo of a woman"},
+    "hair": ["short black hair", "short brown hair", "short blond hair", "short grey hair", "curly black hair", "curly brown hair",
+             "long black hair", "long brown hair", "long blond hair", "long red hair", "shoulder length brown hair", "bald head", "shaved head",
+             "hair covered by a hijab", "hair covered by a red and white headscarf", "hair covered by a white headscarf", "hair under a cap"],
+    "facial_hair": ["clean shaven", "light stubble", "short black beard", "short brown beard", "full black beard", "full brown beard", "grey beard", "mustache"],
+    "glasses": ["no glasses", "eyeglasses", "sunglasses"],
+    "top": ["t-shirt", "button-up shirt", "polo shirt", "hoodie", "sweater", "leather jacket", "denim jacket", "suit jacket with a tie", "coat",
+            "dress", "abaya", "long white thobe", "blouse", "sports jersey", "medical scrubs", "uniform"],
+    "color": ["black", "white", "grey", "navy blue", "light blue", "red", "green", "brown", "beige", "yellow", "pink", "purple", "orange"],
+}
+
+
+def read_look(img):
+    """Suggest hair, beard and clothes from a photo. Only suggestions: the user checks them before saving."""
+    import torch
+    from transformers import CLIPModel, CLIPProcessor
+    name = "openai/clip-vit-base-patch16"
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    cache = str(DATA / "hf")
+    clip, proc = CLIPModel.from_pretrained(name, cache_dir=cache).eval(), CLIPProcessor.from_pretrained(name, cache_dir=cache)
+    found = faces.find(img)
+    head, body = img, img
+    if found:
+        x1, y1, x2, y2 = max(found, key=lambda f: f[0][2] - f[0][0])[0]
+        w, h = x2 - x1, y2 - y1
+        head = img.crop([int(v) for v in (max(0, x1 - w * .7), max(0, y1 - h * .8), min(img.width, x2 + w * .7), min(img.height, y2 + h * .5))])
+        if img.height - y2 > h * .6:
+            body = img.crop([int(v) for v in (max(0, x1 - w * 1.5), y2, min(img.width, x2 + w * 1.5), min(img.height, y2 + h * 4))])
+
+    def pick(image, options, template="a photo of a person with {}"):
+        texts = [template.format(o) for o in options]
+        with torch.inference_mode():
+            scores = clip(**proc(text=texts, images=image, return_tensors="pt", padding=True)).logits_per_image[0]
+        return options[int(scores.argmax())]
+
+    gender = pick(head, ["man", "woman"], "a photo of a {}")
+    top = pick(body, TRAITS["top"], "a person wearing a {}")
+    color = "" if top == "long white thobe" else pick(body, TRAITS["color"], "a person wearing a {} " + top) + " "
+    glasses = pick(head, TRAITS["glasses"])
+    return dict(gender=gender, hair=pick(head, TRAITS["hair"]), facial_hair=pick(head, TRAITS["facial_hair"]) if gender == "man" else "",
+                outfit=color + top, extra="" if glasses == "no glasses" else glasses, faces=len(found))
+
+
+# ---------------------------------------------------------------- drawing characters
+
+def person(c, outfit=True):
+    """One English phrase with everything that must stay the same about a character."""
+    build = " ".join(x for x in (c.get("height"), c.get("build")) if x and x != "average")
+    parts = [f"{c.get('age') or 30} year old {build} {c.get('gender', 'man')}".replace("  ", " "), c.get("hair"), c.get("facial_hair")]
+    if outfit and c.get("outfit"):
+        parts.append("wearing " + c["outfit"])
+    return ", ".join(x.strip() for x in parts + [c.get("extra")] if x and x.strip())
+
+
+def soft_mask(size, blur=0.12, ellipse=True):
+    w, h = size
+    edge = int(min(w, h) * blur)
+    mask = Image.new("L", size, 0)
+    shape = ImageDraw.Draw(mask)
+    (shape.ellipse if ellipse else shape.rectangle)((edge, edge, w - edge, h - edge), fill=255)
+    return mask.filter(ImageFilter.GaussianBlur(edge / 2))
+
+
+def redraw(job, img, box, size, prompt, units, seed, denoise, ellipse):
+    """Draw one region again at the model's native size and blend it back."""
+    box = [int(round(v)) for v in box]
+    part = img.crop(box)
+    new = draw(job, prompt, size, seed, units, part, denoise).resize(part.size, Image.LANCZOS)
+    img.paste(new, box[:2], soft_mask(part.size, ellipse=ellipse))
+
+
+def fit_box(cx, cy, w, h, img):
+    """Box of this shape around a centre, moved (then shrunk) to stay inside the picture."""
+    k = min(1, img.width / w, img.height / h)
+    w, h = w * k, h * k
+    x, y = min(max(cx - w / 2, 0), img.width - w), min(max(cy - h / 2, 0), img.height - h)
+    return x, y, x + w, y + h
+
+
+def without_names(text, chars):
+    for c in chars:
+        if c["name"]:
+            text = re.sub(rf"(?<!\w){re.escape(c['name'])}(?!\w)", f"the {c.get('gender', 'man')}", text, flags=re.I)
+    return text
+
+
+def render(job, text, chars, size="portrait", shot="auto", light="auto", seed=None, pose=None, likeness=0.8, best=True):
+    """Returns (picture, face similarity per character or None, seed, note)."""
+    seed = seed if seed is not None else random.randrange(2 ** 31)
+    dims = SIZES.get(size, SIZES["portrait"])
+    scene = without_names(text, chars)
+    who = " and ".join(person(c) for c in chars)
+    if len(chars) == 2:
+        who = f"two people side by side, on the left a {person(chars[0])}, on the right a {person(chars[1])}"
+    prompt = ", ".join(x for x in ("RAW photo", SHOTS.get(shot, ""), scene, who, LIGHTS.get(light, ""),
+                                   "realistic skin texture, sharp focus, film grain, 50mm photo") if x)
+    refs = [(Image.open(CHARS / c["id"] / "face.png").convert("RGB"),
+             Image.open(CHARS / c["id"] / "look.png").convert("RGB") if (CHARS / c["id"] / "look.png").exists() else None) for c in chars]
+    own = [faces.find(r[0]) for r in refs]
+    own = [max(f, key=lambda x: x[0][2] - x[0][0])[1] if f else None for f in own]
+
+    def attempt(seed):
+        units = [pose_unit(pose)] if pose else []
+        if len(chars) == 1:
+            units.append(face_unit(refs[0][0], likeness))
+            if refs[0][1] is not None:
+                units.append(look_unit(refs[0][1], 0.3))
+        job.step("Drawing the scene")
+        img = draw(job, prompt + (f" {FACEID_LORA}" if len(chars) == 1 else ""), dims, seed, units)
+        found = faces.find(img) if chars else []
+        if chars and len(found) < len(chars):
+            return img, None, f"Only {len(found)} of {len(chars)} faces are visible"
+        if not best:
+            return img, [float(np.dot(own[i], found[i][1])) if own[i] is not None else 0 for i in range(len(chars))], ""
+        job.step("Adding detail")
+        img = enlarge(img)
+        if not chars:
+            return img, None, ""
+        if len(chars) == 2:
+            boxes = [f[0] for f in faces.find(img)[:2]]
+            if len(boxes) == 2:
+                middle = (boxes[0][2] + boxes[1][0]) / 2
+                for i, (x1, y1, x2, y2) in enumerate(boxes):
+                    job.step(f"Applying {i + 1} of 2 characters")
+                    h = y2 - y1
+                    left, right = (0, middle) if i == 0 else (middle, img.width)
+                    w = min(h * 4, right - left)
+                    cx = min(max((x1 + x2) / 2, left + w / 2), right - w / 2)
+                    redraw(job, img, fit_box(cx, y1 + h * 2.1, w, w * 1.5, img), (512, 768),
+                           f"RAW photo, {person(chars[i])}, {scene}, {LIGHTS.get(light, '')}, sharp focus {FACEID_LORA}",
+                           [face_unit(refs[i][0], likeness)], seed + 10 + i, 0.6, False)
+        found = faces.find(img)
+        for i, c in enumerate(chars):
+            if i >= len(found):
+                break
+            x1, y1, x2, y2 = found[i][0]
+            side = max(x2 - x1, y2 - y1) * 1.9
+            if side > 900:  # already a close-up with plenty of pixels
+                continue
+            job.step("Perfecting the face" if len(chars) == 1 else f"Perfecting face {i + 1} of {len(chars)}")
+            redraw(job, img, fit_box((x1 + x2) / 2, (y1 + y2) / 2, side, side, img), (512, 512),
+                   f"RAW photo, close-up face of a {person(c, outfit=False)}, {LIGHTS.get(light, '')}, detailed skin, sharp focus {FACEID_LORA}",
+                   [face_unit(refs[i][0], min(1.0, likeness + 0.15))], seed + 20 + i, 0.45, True)
+        found = faces.find(img)
+        if len(found) < len(chars):
+            return img, None, f"Only {len(found)} of {len(chars)} faces are visible"
+        return img, [float(np.dot(own[i], found[i][1])) if own[i] is not None else 0 for i in range(len(chars))], ""
+
+    img, match, note = attempt(seed)
+    if best and chars and (match is None or min(match) < 0.45):  # weak result: try once more and keep the better one
+        job.step("Weak likeness, trying again")
+        second = attempt(seed + 1000)
+        if second[1] and (not match or min(second[1]) > min(match)):
+            img, match, note = second
+            seed += 1000
+    return img, match, seed, note
+
+
+# ---------------------------------------------------------------- job queue (one picture at a time)
+
+class Cancelled(Exception):
+    pass
+
+
+class Job:
+    def __init__(self, title, work, **about):
+        self.id, self.title, self.work, self.about = new_id(), title, work, about
+        self.state, self.message, self.result, self.cancelled = "waiting", "Waiting", None, False
+        self.started = None
+
+    def step(self, message):
+        self.check()
+        self.message = message
+
+    def check(self):
+        if self.cancelled:
+            raise Cancelled()
+
+    def view(self):
+        return dict(id=self.id, title=self.title, state=self.state, message=self.message, result=self.result,
+                    seconds=int(time.time() - self.started) if self.started and self.state == "running" else 0, **self.about)
+
+
+jobs, work_queue = {}, queue.Queue()
+
+
+def add_job(title, work, **about):
+    job = Job(title, work, **about)
+    jobs[job.id] = job
+    for old in [j for j in jobs.values() if j.state in ("done", "failed", "cancelled")][:-30]:
+        jobs.pop(old.id, None)
+    work_queue.put(job)
+    return job.view()
+
+
+def worker():
+    while True:
+        job = work_queue.get()
+        try:
+            job.state, job.started = "running", time.time()
+            while not forge.ready:
+                if forge.error:
+                    raise RuntimeError(forge.error)
+                job.step("The image engine is starting")
+                time.sleep(1)
+            job.result = job.work(job)
+            job.state, job.message = "done", "Done"
+        except Cancelled:
+            job.state, job.message = "cancelled", "Stopped"
+        except Exception as e:
+            traceback.print_exc()
+            job.state, job.message = "failed", str(e)[:300] or type(e).__name__
+
+
+# ---------------------------------------------------------------- web
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+access = read_json(DATA / "access.json") or dict(pin=f"{secrets.randbelow(10 ** 6):06d}", token=secrets.token_urlsafe(32))
+write_json(DATA / "access.json", access)
+failures = []
+
+
+def check_pin(pin):
+    now = time.time()
+    failures[:] = [t for t in failures if now - t < 900]
+    if len(failures) >= 10:
+        raise HTTPException(429, "Too many wrong tries, wait 15 minutes")
+    if not secrets.compare_digest(str(pin).encode(), access["pin"].encode()):
+        failures.append(now)
+        raise HTTPException(403, "Wrong PIN")
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    path = request.url.path
+    signed_in = secrets.compare_digest(request.cookies.get("studio", "").encode(), access["token"].encode())
+    if path not in ("/", "/api/login") and not signed_in:
+        return JSONResponse({"detail": "PIN needed"}, 401)
+    if request.method != "GET" and request.headers.get("x-studio") != "1":  # other websites cannot send this header
+        return JSONResponse({"detail": "Refused"}, 403)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+def sign_in(response):
+    response.set_cookie("studio", access["token"], max_age=86400 * 180, httponly=True, samesite="lax")
+    return response
+
+
+@app.get("/")
+def home(pin: str = ""):
+    if pin:
+        check_pin(pin)
+        return sign_in(RedirectResponse("/"))
+    return FileResponse(HERE / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/api/login")
+def login(body: dict):
+    check_pin(body.get("pin", ""))
+    return sign_in(JSONResponse({"ok": True}))
+
+
+def lan_address():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))  # sends nothing, only picks the network card
+            return s.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
+
+
+@app.get("/api/phone")
+def phone():
+    return dict(url=f"http://{lan_address()}:{PORT}", pin=access["pin"])
+
+
+@app.get("/api/phone.png")
+def phone_code():
+    import cv2
+    code = cv2.QRCodeEncoder.create().encode(f"http://{lan_address()}:{PORT}/?pin={access['pin']}")
+    img = ImageOps.expand(Image.fromarray(code), 4, 255)
+    buf = io.BytesIO()
+    img.resize((img.width * 8, img.height * 8), Image.NEAREST).save(buf, "PNG")
+    return Response(buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/files/{path:path}")
+def files(path: str):
+    full = (DATA / path).resolve()
+    if full.suffix != ".png" or not any(full.is_relative_to(b.resolve()) for b in (CHARS, STORIES, IMAGES)) or not full.is_file():
+        raise HTTPException(404, "Not found")
+    return FileResponse(full, headers={"Cache-Control": "private, max-age=31536000"})
+
+
+def char_view(c):
+    d = CHARS / c["id"]
+    return dict(c, face=url(d / "face.png"), look=url(d / "look.png"))
+
+
+def story_view(s):
+    d = STORIES / s["id"]
+    return dict(s, scenes=[dict(x, image=url(d / f"{x['id']}.png")) for x in s["scenes"]])
+
+
+def all_of(base):
+    items = [read_json(p) for p in base.glob("*/info.json")]
+    return sorted(items, key=lambda x: x["created"], reverse=True)
+
+
+@app.get("/api/state")
+def state():
+    recent = [dict(x, image=url(IMAGES / x["id"] / "image.png")) for x in all_of(IMAGES)[:60]]
+    return dict(ready=forge.ready, error=forge.error, characters=[char_view(c) for c in all_of(CHARS)],
+                stories=[story_view(s) for s in all_of(STORIES)], images=recent, jobs=[j.view() for j in jobs.values()])
+
+
+@app.get("/api/jobs")
+def job_list():
+    return dict(ready=forge.ready, error=forge.error, jobs=[j.view() for j in jobs.values()])
+
+
+@app.post("/api/stop")
+def stop():
+    for job in jobs.values():
+        if job.state in ("waiting", "running"):
+            job.cancelled = True
+    if forge.ready:
+        forge.call("/sdapi/v1/interrupt", {}, timeout=10)
+    return {"ok": True}
+
+
+# characters
+
+FIELDS = ("name", "gender", "age", "height", "build", "hair", "facial_hair", "outfit", "extra")
+
+
+def clean_traits(body):
+    c = {k: str(body.get(k) or "").strip()[:300] for k in FIELDS}
+    c["age"] = min(max(int(c["age"]) if c["age"].isdigit() else 30, 3), 100)
+    return c
+
+
+@app.post("/api/read-photo")
+def read_photo(body: dict):
+    img = decode(body["photo"])
+
+    def work(job):
+        job.step("Reading the photo")
+        return read_look(img)
+    return add_job("Reading photo", work, kind="read")
+
+
+@app.post("/api/faces")
+def suggest_faces(body: dict):
+    c = clean_traits(body)
+
+    def work(job):
+        out = []
+        for i in range(3):
+            job.step(f"Face {i + 1} of 3")
+            img = draw(job, f"RAW photo, head and shoulders portrait of a {person(c)}, looking at the camera, neutral expression, plain grey background, "
+                            "soft studio light, realistic skin texture, sharp focus, 85mm", (512, 640), random.randrange(2 ** 31))
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=92)
+            out.append("data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode())
+        return out
+    return add_job("Suggesting faces", work, kind="faces")
+
+
+def make_look(job, c):
+    d = CHARS / c["id"]
+    job.step("Drawing the full look")
+    face = Image.open(d / "face.png").convert("RGB")
+    img = draw(job, f"RAW photo, full body shot of a {person(c)}, standing, facing the camera, head to toe, plain light grey studio background, "
+                    f"sharp focus {FACEID_LORA}", (512, 768), random.randrange(2 ** 31), [face_unit(face, 0.7)])
+    img.save(d / "look.png")
+
+
+@app.post("/api/characters")
+def save_character(body: dict):
+    old = load(CHARS, body["id"]) if body.get("id") else None
+    c = clean_traits(body)
+    if not c["name"]:
+        raise HTTPException(400, "Give the character a name")
+    face = decode(body["face"]) if body.get("face") else None
+    look = decode(body["look"]) if body.get("look") else None
+    if face is None and old is None:
+        raise HTTPException(400, "Add a face first")
+    if face is not None and not faces.find(face):
+        raise HTTPException(400, "I cannot see a clear face in this photo")
+    c.update(id=old["id"] if old else new_id(), created=old["created"] if old else time.time())
+    d = CHARS / c["id"]
+    d.mkdir(exist_ok=True)
+    if face is not None:
+        face.save(d / "face.png")
+    if look is not None:
+        look.save(d / "look.png")
+    write_json(d / "info.json", c)
+    changed = old is None or face is not None or any(old.get(k) != c[k] for k in FIELDS if k != "name")
+    if look is None and changed:
+        add_job(f"Full look: {c['name']}", lambda job: make_look(job, c), kind="look", character=c["id"])
+    return char_view(c)
+
+
+@app.post("/api/characters/{item}/look")
+def new_look(item: str):
+    c = load(CHARS, item)
+    return add_job(f"Full look: {c['name']}", lambda job: make_look(job, c), kind="look", character=item)
+
+
+@app.delete("/api/characters/{item}")
+def delete_character(item: str):
+    load(CHARS, item)
+    shutil.rmtree(item_dir(CHARS, item))
+    return {"ok": True}
+
+
+# single pictures
+
+def options(body):
+    return dict(size=body.get("size", "portrait"), shot=body.get("shot", "auto"), light=body.get("light", "auto"),
+                likeness=min(max(float(body.get("likeness", 0.8)), 0.3), 1.0), best=bool(body.get("best", True)))
+
+
+@app.post("/api/image")
+def make_image(body: dict):
+    text = str(body.get("prompt", "")).strip()[:1500]
+    if not text:
+        raise HTTPException(400, "Write what you want to see")
+    chars = [load(CHARS, c) for c in body.get("characters", [])][:2]
+    pose = decode(body["pose"]) if body.get("pose") else None
+    opts = options(body)
+
+    def work(job):
+        img, match, seed, note = render(job, text, chars, pose=pose, **opts)
+        item = new_id()
+        (IMAGES / item).mkdir()
+        img.save(IMAGES / item / "image.png")
+        write_json(IMAGES / item / "info.json", dict(id=item, created=time.time(), prompt=text, match=match, seed=seed, note=note, size=img.size))
+        return item
+    return add_job("Picture", work, kind="image")
+
+
+@app.post("/api/images/{item}/bigger")
+def bigger(item: str):
+    info = load(IMAGES, item)
+    path = IMAGES / item / "image.png"
+
+    def work(job):
+        info.update(size=bigger_file(job, path))
+        write_json(IMAGES / item / "info.json", info)
+        return item
+    return add_job("Bigger picture", work, kind="image")
+
+
+def bigger_file(job, path):
+    job.step("Enlarging with new detail")
+    img = Image.open(path).convert("RGB")
+    if img.width * img.height > 7e6:
+        raise RuntimeError("This picture is already at the largest size")
+    body = dict(prompt="RAW photo, detailed skin texture, sharp focus", negative_prompt=NEGATIVE, steps=20, cfg_scale=5, sampler_name="DPM++ 2M",
+                init_images=[encode(img)], save_images=False, script_name="تكبير لا محدود (Infinite Upscale)",
+                script_args=[2.0, 0.2, 640, 96, UPSCALER, True])
+    out = Image.open(io.BytesIO(base64.b64decode(forge.call("/sdapi/v1/img2img", body)["images"][0]))).convert("RGB")
+    job.check()
+    out.save(path)
+    return out.size
+
+
+@app.delete("/api/images/{item}")
+def delete_image(item: str):
+    load(IMAGES, item)
+    shutil.rmtree(item_dir(IMAGES, item))
+    return {"ok": True}
+
+
+# stories
+
+lock = threading.Lock()
+
+
+def cast(story, scene):
+    """Who is in this scene: the characters it names, otherwise the whole cast (two at most)."""
+    everyone = [read_json(CHARS / c / "info.json") for c in story["characters"]]
+    everyone = [c for c in everyone if c]
+    named = [c for c in everyone if re.search(rf"(?<!\w){re.escape(c['name'])}(?!\w)", scene["text"], re.I)]
+    named.sort(key=lambda c: scene["text"].lower().find(c["name"].lower()))
+    return (named or everyone)[:2]
+
+
+def queue_scene(story, scene):
+    def work(job):
+        now = load(STORIES, story["id"])
+        mine = next(x for x in now["scenes"] if x["id"] == scene["id"])
+        opts = dict(now["options"], shot=mine.get("shot", "auto"))
+        img, match, seed, note = render(job, mine["text"], cast(now, mine), **opts)
+        img.save(STORIES / story["id"] / f"{scene['id']}.png")
+        update_scene(story["id"], scene["id"], match=match, seed=seed, note=note, size=img.size)
+        return scene["id"]
+    return add_job(scene["text"][:60], work, kind="scene", story=story["id"], scene=scene["id"])
+
+
+def update_scene(story, scene, **values):
+    with lock:
+        now = load(STORIES, story)
+        for x in now["scenes"]:
+            if x["id"] == scene:
+                x.update(values)
+        write_json(STORIES / story / "info.json", now)
+
+
+@app.post("/api/stories")
+def make_story(body: dict):
+    lines = [x.strip()[:1500] for x in str(body.get("text", "")).splitlines() if x.strip()][:40]
+    chars = [load(CHARS, c)["id"] for c in body.get("characters", [])][:6]
+    if not lines:
+        raise HTTPException(400, "Write at least one scene")
+    if not chars:
+        raise HTTPException(400, "Choose at least one character")
+    s = dict(id=new_id(), created=time.time(), title=str(body.get("title") or "My story").strip()[:100], characters=chars,
+             options={k: v for k, v in options(body).items() if k != "shot"},
+             scenes=[dict(id=new_id(), text=x, caption="", shot="auto") for x in lines])
+    write_json(STORIES / s["id"] / "info.json", s)
+    for scene in s["scenes"]:
+        queue_scene(s, scene)
+    return story_view(s)
+
+
+@app.post("/api/stories/{item}/scenes")
+def add_scene(item: str, body: dict):
+    text = str(body.get("text", "")).strip()[:1500]
+    if not text:
+        raise HTTPException(400, "Write what happens in the scene")
+    scene = dict(id=new_id(), text=text, caption="", shot="auto")
+    with lock:
+        s = load(STORIES, item)
+        s["scenes"].append(scene)
+        write_json(STORIES / item / "info.json", s)
+    return queue_scene(s, scene)
+
+
+@app.post("/api/stories/{item}/scenes/{scene}")
+def change_scene(item: str, scene: str, body: dict):
+    s = load(STORIES, item)
+    mine = next((x for x in s["scenes"] if x["id"] == scene), None)
+    if not mine:
+        raise HTTPException(404, "Not found")
+    update_scene(item, scene, **{k: str(body[k]).strip()[:1500] for k in ("text", "caption", "shot") if k in body})
+    if body.get("redo"):
+        return queue_scene(s, dict(mine, text=body.get("text", mine["text"])))
+    if body.get("bigger"):
+        path = STORIES / item / f"{scene}.png"
+        if not path.exists():
+            raise HTTPException(400, "Draw the scene first")
+
+        def work(job):
+            update_scene(item, scene, size=bigger_file(job, path))
+            return scene
+        return add_job("Bigger scene", work, kind="scene", story=item, scene=scene)
+    return {"ok": True}
+
+
+@app.delete("/api/stories/{item}/scenes/{scene}")
+def delete_scene(item: str, scene: str):
+    with lock:
+        s = load(STORIES, item)
+        s["scenes"] = [x for x in s["scenes"] if x["id"] != scene]
+        write_json(STORIES / item / "info.json", s)
+    return {"ok": True}
+
+
+@app.delete("/api/stories/{item}")
+def delete_story(item: str):
+    load(STORIES, item)
+    shutil.rmtree(item_dir(STORIES, item))
+    return {"ok": True}
+
+
+def main():
+    import uvicorn
+    forge.start()
+    threading.Thread(target=worker, daemon=True).start()
+    local = f"http://127.0.0.1:{PORT}/?pin={access['pin']}"
+    if os.environ.get("STUDIO_NO_BROWSER") != "1":
+        threading.Timer(2, webbrowser.open, [local]).start()
+    print("Story Studio is starting. Keep this window open while you use it.")
+    print(f"On this PC: http://127.0.0.1:{PORT}")
+    print(f"On your phone (same Wi-Fi): http://{lan_address()}:{PORT}   PIN: {access['pin']}")
+    uvicorn.run(app, host="0.0.0.0", port=PORT, access_log=False, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

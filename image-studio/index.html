@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Story Studio</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#131313);--ink:light-dark(#161616,#f3f1ec);--soft:light-dark(#f3f2ee,#1f1f1f);--line:light-dark(#d9d7d0,#383838);--mute:light-dark(#5f5c55,#aaa69d);--key:#ffc61a;--bad:light-dark(#b3261e,#ff9d94)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+header{background:var(--key);color:#161616;padding:calc(14px + env(safe-area-inset-top)) max(16px,4vw) 14px;display:flex;align-items:center;gap:12px;justify-content:space-between}
+h1{font-size:22px;margin:0;font-weight:800;letter-spacing:-.02em}
+h2{font-size:30px;line-height:1.1;margin:0 0 6px;font-weight:800;letter-spacing:-.02em}
+h3{font-size:19px;margin:0}
+main{max-width:1080px;margin:auto;padding:26px max(16px,4vw)}
+.ar{display:block;direction:rtl;text-align:right;color:var(--mute);font-size:14.5px;line-height:1.65;font-weight:400;margin:4px 0 0}
+button,input,select,textarea{font:inherit;color:inherit}
+button{min-height:46px;padding:10px 18px;border:1.5px solid var(--ink);background:none;border-radius:10px;font-weight:650;cursor:pointer}
+button.go{background:var(--key);color:#161616;border-color:var(--key);width:100%;min-height:56px;font-size:18px}
+button.plain{border-color:transparent;padding-inline:10px;text-decoration:underline;text-underline-offset:3px}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #3b82f6;outline-offset:2px}
+input:not([type=checkbox],[type=range],[type=file]),select,textarea{width:100%;min-height:48px;padding:11px 13px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg)}
+textarea{min-height:130px;resize:vertical;line-height:1.6}
+input[type=range]{width:100%;accent-color:var(--key);min-height:36px}
+input[type=checkbox]{width:24px;height:24px;accent-color:var(--key);flex:none}
+.field{margin:22px 0}.field>label,.field>b{display:block;font-weight:700;margin-bottom:7px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.field,#charForm,details{max-width:680px}.field>label.check{display:flex}a{color:inherit;text-decoration:none}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px}
+.check{display:flex;gap:12px;align-items:flex-start}
+details{border-top:1px solid var(--line);margin-top:22px;padding-top:14px}summary{font-weight:700;cursor:pointer;min-height:36px}
+.pick{display:flex;gap:12px;flex-wrap:wrap}
+.pick button{padding:0;border:3px solid var(--line);width:96px;overflow:hidden;background:var(--soft);font-size:14px}
+.pick button[aria-pressed=true]{border-color:var(--key);background:var(--key);color:#161616}
+.pick img{display:block;width:100%;height:96px;object-fit:cover}.pick span{display:block;padding:6px 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:22px;margin-top:22px}
+.card img.main{width:100%;border-radius:10px;display:block;background:var(--soft)}
+.card p{margin:8px 0;overflow-wrap:anywhere}
+.blank{aspect-ratio:2/3;border-radius:10px;background:var(--soft);display:grid;place-items:center;text-align:center;padding:16px;color:var(--mute)}
+.looks{display:grid;grid-template-columns:1fr 1fr;gap:8px}.looks img,.looks .blank{width:100%;height:210px;aspect-ratio:auto;object-fit:cover;border-radius:10px}
+.drop{display:flex;gap:14px;align-items:center;background:var(--soft);border-radius:12px;padding:14px}
+.drop img{width:84px;height:84px;object-fit:cover;border-radius:8px}
+.faces{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}.faces button{padding:0;overflow:hidden;border:4px solid transparent}.faces button[aria-pressed=true]{border-color:var(--key)}.faces img{width:100%;display:block}
+.tag{display:inline-block;background:var(--soft);border-radius:6px;padding:3px 9px;font-size:14px;font-weight:600}.warn{color:var(--bad)}
+nav{position:fixed;inset:auto 0 0;background:var(--bg);border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav button{flex:1;border:0;border-radius:0;border-top:4px solid transparent;min-height:62px;padding:6px}nav button[aria-current=page]{border-top-color:var(--key);font-weight:800}
+#busy{position:sticky;top:0;z-index:4;background:#161616;color:#fff;padding:10px max(16px,4vw);display:flex;gap:12px;justify-content:space-between;align-items:center}
+#busy button{border-color:#fff;min-height:40px;padding:6px 14px}
+#toast{position:fixed;inset:calc(12px + env(safe-area-inset-top)) 16px auto;max-width:520px;margin:auto;background:var(--ink);color:var(--bg);padding:14px 18px;border-radius:10px;z-index:9}
+dialog{border:0;border-radius:16px;padding:22px;width:min(560px,calc(100vw - 24px));max-height:88vh;background:var(--bg);color:var(--ink)}dialog::backdrop{background:#000a}
+#view{width:auto;max-width:96vw;padding:10px}#view img{display:block;max-width:100%;max-height:74vh;margin:auto}
+</style>
+</head>
+<body>
+<header><h1>Story Studio</h1><button id="phone">Use on phone</button></header>
+<div id="busy" role="status" hidden><span id="busyText"></span><button id="stop">Stop</button></div>
+
+<main>
+<section id="tab-story">
+  <div id="storyNew">
+    <h2>Make a story</h2>
+    <span class="ar">اكتب مشاهد قصتك، والشخصيات تبقى بنفس الوجه واللبس في كل صورة.</span>
+    <div class="field"><b>Who is in it?</b><div class="pick" id="storyCast"></div>
+      <span class="ar">اختر شخصيات القصة. كل صورة تتحمل شخصيتين كحد أقصى.</span></div>
+    <div class="field"><label for="storyText">Scenes</label>
+      <textarea id="storyText" dir="auto" placeholder="Sam walks into an old coffee shop&#10;Sam reads a letter, looking shocked&#10;Sam runs down the street at night"></textarea>
+      <span class="ar">كل سطر = صورة وحدة. اكتب اسم الشخصية داخل السطر عشان تطلع فيه، وركز على حركة وحدة ومكان واحد في كل سطر.</span></div>
+    <div class="field"><label for="storyTitle">Title</label><input id="storyTitle" dir="auto" maxlength="100">
+      <span class="ar">اسم القصة، ويطلع فوق صفحة القصة المصورة. اختياري.</span></div>
+    <details><summary>More options</summary><span class="ar">ما تحتاجها عادةً، الإعدادات الحالية هي الأدق.</span><div id="storyOpts"></div></details>
+    <div class="field"><button class="go" id="storyGo">Create story</button>
+      <span class="ar" id="storyTime">يبدأ الرسم صورة ورا صورة، وتقدر تسكر الجوال وترجع لها.</span></div>
+    <div id="storyList"></div>
+  </div>
+  <div id="storyOpen" hidden></div>
+</section>
+
+<section id="tab-characters" hidden>
+  <div id="charList">
+    <h2>Characters</h2>
+    <span class="ar">شخصياتك المحفوظة. كل شخصية لها وجه ثابت وشكل كامل: لبس وشعر وطول وجسم.</span>
+    <div class="field"><button class="go" id="charNew">New character</button></div>
+    <div class="grid" id="charCards"></div>
+  </div>
+  <form id="charForm" hidden>
+    <h2 id="charHead">New character</h2>
+    <div class="field"><label for="c-name">Name</label><input id="c-name" maxlength="40" required>
+      <span class="ar">الاسم اللي بتكتبه في المشاهد.</span></div>
+    <div class="field"><b>Face</b>
+      <div class="drop"><img id="facePic" alt="Chosen face" hidden><div class="row"><button type="button" id="faceBtn">Upload photo</button><button type="button" id="inventBtn">Invent a face</button></div></div>
+      <input type="file" id="faceFile" accept="image/jpeg,image/png,image/webp" hidden>
+      <span class="ar"><b>Upload photo:</b> صورة وجه واضحة من قدام، ويقرأ منها الشعر واللبس تلقائيًا.</span>
+      <span class="ar"><b>Invent a face:</b> يخترع لك 3 وجوه مو موجودة بالواقع حسب المواصفات تحت، وتختار منها.</span>
+      <div class="faces" id="faceChoices"></div>
+      <label class="check" id="consentBox" style="margin-top:14px" hidden><input type="checkbox" id="consent"><span>This is me, or someone who agreed<span class="ar">الصورة لي، أو لشخص موافق على استخدامها.</span></span></label></div>
+    <div class="two">
+      <div class="field"><label for="c-gender">Type</label><select id="c-gender"><option>man<option>woman<option>boy<option>girl</select><span class="ar">رجل، امرأة، ولد، بنت.</span></div>
+      <div class="field"><label for="c-age">Age</label><input id="c-age" type="number" min="3" max="100" value="30" inputmode="numeric"><span class="ar">العمر الظاهر في الصور.</span></div>
+      <div class="field"><label for="c-height">Height</label><select id="c-height"><option>average<option>tall<option>very tall<option>short</select><span class="ar">الطول. يظهر أكثر في اللقطات الكاملة، وهو تقريبي.</span></div>
+      <div class="field"><label for="c-build">Build</label><select id="c-build"><option>average<option>slim<option>athletic<option>muscular<option>heavyset</select><span class="ar">بنية الجسم.</span></div>
+    </div>
+    <div class="field"><label for="c-hair">Hair</label><input id="c-hair" placeholder="short black hair" list="l-hair"><datalist id="l-hair"><option>short black hair<option>curly black hair<option>short brown hair<option>long black hair<option>bald head<option>grey hair</datalist><span class="ar">لون الشعر وطوله وشكله، أو غطاء الرأس.</span></div>
+    <div class="field"><label for="c-facial_hair">Beard</label><input id="c-facial_hair" placeholder="short black beard" list="l-beard"><datalist id="l-beard"><option>clean shaven<option>light stubble<option>short black beard<option>full black beard<option>mustache</datalist><span class="ar">اللحية أو الشنب. اكتب الطول واللون عشان ما تتغير بين الصور.</span></div>
+    <div class="field"><label for="c-outfit">Outfit</label><input id="c-outfit" placeholder="black leather jacket, white t-shirt, blue jeans"><span class="ar">اللبس الثابت في كل الصور. كل ما ذكرت ألوان وقطع أكثر، ثبت أكثر.</span></div>
+    <div class="field"><label for="c-extra">Always visible details</label><input id="c-extra" placeholder="round glasses, silver watch"><span class="ar">علامات تميزه دايم: نظارة، ساعة، ندبة.</span></div>
+    <div class="field"><b>Full look photo (optional)</b>
+      <div class="drop"><img id="lookPic" alt="Full look" hidden><button type="button" id="lookBtn">Upload full body</button></div>
+      <input type="file" id="lookFile" accept="image/jpeg,image/png,image/webp" hidden>
+      <span class="ar">صورة كاملة باللبس. لو تركتها، يرسم له صورة كاملة بنفسه ويستخدمها مرجع للبس.</span></div>
+    <button class="go" id="charSave">Save character</button>
+    <div class="row" style="margin-top:10px"><button type="button" class="plain" id="charBack">Cancel</button></div>
+  </form>
+</section>
+
+<section id="tab-image" hidden>
+  <h2>One picture</h2>
+  <span class="ar">صورة وحدة سريعة، بشخصية محفوظة أو بدون.</span>
+  <div class="field"><label for="imgText">Prompt</label><textarea id="imgText" dir="auto" placeholder="a man sitting on a rooftop, city skyline behind him, sunset"></textarea>
+    <span class="ar">وصف الصورة بالإنجليزي: مين، وش يسوي، ووين. الجودة والواقعية تنضاف تلقائيًا.</span></div>
+  <div class="field"><b>Character (optional)</b><div class="pick" id="imgCast"></div><span class="ar">اختر شخصية أو ثنتين ليظهرون بنفس شكلهم المحفوظ.</span></div>
+  <div class="field"><b>Pose photo (optional)</b><div class="drop"><img id="posePic" alt="Pose" hidden><div class="row"><button id="poseBtn">Upload pose</button><button class="plain" id="poseClear" hidden>Remove</button></div></div>
+    <input type="file" id="poseFile" accept="image/jpeg,image/png,image/webp" hidden>
+    <span class="ar">ياخذ وضعية الجسم فقط من الصورة، بدون الوجه ولا اللبس.</span></div>
+  <details><summary>More options</summary><span class="ar">ما تحتاجها عادةً، الإعدادات الحالية هي الأدق.</span><div id="imgOpts"></div></details>
+  <div class="field"><button class="go" id="imgGo">Create picture</button></div>
+  <div class="grid" id="imgCards"></div>
+</section>
+</main>
+
+<nav><button data-tab="story">Story</button><button data-tab="characters">Characters</button><button data-tab="image">Picture</button></nav>
+<div id="toast" role="alert" hidden></div>
+
+<dialog id="login"><form id="loginForm"><h2>Enter PIN</h2><span class="ar">الرقم السري يطلع في نافذة Story Studio السوداء على الكمبيوتر.</span>
+  <div class="field"><label for="pin">PIN</label><input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div><button class="go">Open</button></form></dialog>
+<dialog id="phoneBox"><h2>Use on your phone</h2><span class="ar">صوّر المربع بكاميرا الجوال. لازم الجوال والكمبيوتر على نفس الشبكة، والكمبيوتر صاحي.</span>
+  <p><img id="qr" alt="QR code for the phone" style="width:min(280px,100%);display:block;margin:auto"></p><p id="phoneText" style="text-align:center;overflow-wrap:anywhere"></p><button id="phoneClose">Close</button></dialog>
+<dialog id="view"><img id="viewPic" alt="Full picture"><div class="row" style="margin-top:10px"><button id="viewClose">Close</button><a id="viewSave" download="picture.png"><button tabindex="-1">Save</button></a></div>
+  <span class="ar">في الآيفون: اضغط مطولًا على الصورة ثم حفظ في الصور.</span></dialog>
+
+<script>
+{
+const $=id=>document.getElementById(id), esc=s=>String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt()};`);
+let S={characters:[],stories:[],images:[],jobs:[]}, openStory=null, editing=null, face=null, look=null, pose=null, last='', waitRead=null, waitFaces=null, seen=new Set;
+const cast={story:new Set,img:new Set};
+
+const toast=(t,ms=6000)=>{$('toast').textContent=t;$('toast').hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').hidden=true,ms)};
+async function api(path,body,method){
+  const r=await fetch('/api/'+path,{method:method||(body?'POST':'GET'),headers:{'x-studio':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>({}));
+  if(r.status==401){if(!$('login').open)$('login').showModal();throw Error('PIN needed')}
+  if(!r.ok){toast(typeof j.detail=='string'?j.detail:'Something went wrong');throw Error(j.detail)}
+  return j}
+const press=(el,f)=>el.onclick=async()=>{el.disabled=true;try{await f()}catch(e){console.warn(e)}finally{el.disabled=false}};
+
+function shrink(file){return new Promise((ok,no)=>{const i=new Image;i.onload=()=>{const k=Math.min(1,1536/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(i.src);ok(c.toDataURL('image/jpeg',.94))};i.onerror=()=>{toast('I cannot open this picture');no()};i.src=URL.createObjectURL(file)})}
+function upload(btn,input,done){$(btn).onclick=()=>$(input).click();$(input).onchange=async e=>{const f=e.target.files[0];e.target.value='';if(f)done(await shrink(f))}}
+const show=(id,src)=>{$(id).hidden=!src;if(src)$(id).src=src};
+
+// options shared by stories and pictures
+const OPTS=[
+ ['size','Shape',[['portrait','Portrait'],['landscape','Landscape'],['square','Square']],'شكل الصورة: طولية للجوال، عرضية للمشاهد الواسعة، أو مربعة.'],
+ ['shot','Camera',[['auto','Auto'],['close','Close-up'],['medium','Waist up'],['full','Full body'],['wide','Wide']],'بُعد الكاميرا. Close-up أدق للملامح، وFull body يبيّن اللبس والطول.'],
+ ['light','Light',[['auto','Auto'],['day','Day'],['golden','Sunset'],['night','Night'],['indoor','Indoor'],['dramatic','Dramatic']],'الإضاءة والجو العام للصورة.']];
+const sel=(id,list,v)=>`<select id="${id}">${list.map(o=>`<option value="${o[0]}"${o[0]==v?' selected':''}>${o[1]}</option>`).join('')}</select>`;
+function optHTML(p){return OPTS.filter(o=>p=='img'||o[0]!='shot').map(([k,n,l,a])=>`<div class="field"><label for="${p}-${k}">${n}</label>${sel(p+'-'+k,l)}<span class="ar">${a}</span></div>`).join('')+
+ `<div class="field"><label for="${p}-likeness">Likeness</label><input type="range" id="${p}-likeness" min=".5" max="1" step=".05" value=".8"><span class="ar">قوة الالتزام بملامح الشخصية. 0.8 هو الأفضل، والأعلى يقلل تنوع التعابير.</span></div>
+ <label class="check"><input type="checkbox" id="${p}-best" checked><span>Best quality<span class="ar">يكبّر الصورة للضعف ويعيد رسم الوجه بدقة. لو طفيته يصير أسرع بكثير بس الملامح أضعف.</span></span></label>`}
+$('storyOpts').innerHTML=optHTML('story');$('imgOpts').innerHTML=optHTML('img');
+const opts=p=>({size:$(p+'-size').value,shot:$(p+'-shot')?.value,light:$(p+'-light').value,likeness:+$(p+'-likeness').value,best:$(p+'-best').checked});
+
+function tab(t){for(const x of ['story','characters','image'])$('tab-'+x).hidden=x!=t;document.querySelectorAll('nav button').forEach(b=>b.dataset.tab==t?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));scrollTo(0,0)}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
+
+const grade=m=>!m?'':`<span class="tag${Math.min(...m)<.45?' warn':''}">Likeness: ${Math.min(...m)>=.6?'strong':Math.min(...m)>=.45?'good':'weak, try Redo'}</span>`;
+const active=f=>S.jobs.find(j=>(j.state=='waiting'||j.state=='running')&&f(j));
+
+function picker(id,key,max){const set=cast[key];for(const x of [...set])if(!S.characters.some(c=>c.id==x))set.delete(x);
+  $(id).innerHTML=S.characters.map(c=>`<button data-id="${c.id}" aria-pressed="${set.has(c.id)}"><img src="${c.face}" alt=""><span>${esc(c.name)}</span></button>`).join('')||'<button data-new style="width:auto;padding:12px 18px">Add your first character</button>';
+  $(id).onclick=e=>{const b=e.target.closest('button');if(!b)return;if('new'in b.dataset){tab('characters');form(null);return}
+    const i=b.dataset.id;if(set.has(i))set.delete(i);else{if(set.size>=max)return toast(`Up to ${max} characters here`);set.add(i)}picker(id,key,max)}}
+
+function draw(){
+  picker('storyCast','story',6);picker('imgCast','img',2);
+  $('charCards').innerHTML=S.characters.map(c=>{const j=active(j=>j.character==c.id);return `<article class="card"><div class="looks"><img src="${c.face}" alt="Face of ${esc(c.name)}" data-view>${c.look?`<img src="${c.look}" alt="Full look of ${esc(c.name)}" data-view>`:`<div class="blank">${j?'Drawing the full look':'No full look yet'}</div>`}</div>
+    <h3 style="margin-top:10px">${esc(c.name)}</h3><p>${esc([c.age,c.height!='average'&&c.height,c.build!='average'&&c.build,c.gender,c.hair,c.facial_hair,c.outfit,c.extra].filter(Boolean).join(', '))}</p>
+    <div class="row"><button data-edit="${c.id}">Edit</button><button data-look="${c.id}"${j?' disabled':''}>New look</button><button class="plain" data-del="${c.id}">Delete</button></div><span class="ar">New look: يعيد رسم صورته الكاملة لو اللبس ما عجبك.</span></article>`}).join('');
+  $('imgCards').innerHTML=S.images.map(i=>{const j=active(j=>j.item==i.id);return `<article class="card"><img class="main" src="${i.image}" alt="${esc(i.prompt)}" data-view loading="lazy"><p>${esc(i.prompt)}</p><p>${grade(i.match)} <span class="tag">${i.size.join(' × ')}</span> ${i.note?`<span class="warn">${esc(i.note)}</span>`:''}</p>
+    <div class="row"><button data-big="${i.id}">Bigger</button><button data-again="${i.id}">Reuse prompt</button><button class="plain" data-rm="${i.id}">Delete</button></div></article>`}).join('');
+  $('storyList').innerHTML=S.stories.length?`<h2 style="margin-top:44px">Your stories</h2><div class="grid">${S.stories.map(s=>{const p=s.scenes.find(x=>x.image);return `<article class="card">${p?`<img class="main" src="${p.image}" alt="" loading="lazy">`:'<div class="blank">Not drawn yet</div>'}<h3 style="margin-top:10px" dir="auto">${esc(s.title)}</h3><p>${s.scenes.filter(x=>x.image).length} of ${s.scenes.length} scenes ready</p><button data-open="${s.id}">Open</button></article>`}).join('')}</div>`:'';
+  drawStory()}
+
+function drawStory(){
+  const s=S.stories.find(x=>x.id==openStory);$('storyNew').hidden=!!s;$('storyOpen').hidden=!s;if(!s){openStory=null;return}
+  if($('storyOpen').contains(document.activeElement)&&/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName))return;
+  $('storyOpen').innerHTML=`<button class="plain" data-close>Back to all stories</button><h2 dir="auto">${esc(s.title)}</h2>
+  <div class="row" style="margin-top:14px"><button data-export>Save as comic page</button><button class="plain" data-delstory>Delete story</button></div><span class="ar">Save as comic page: يجمع كل الصور مع الكلام في صفحة وحدة.</span>
+  <div class="grid">${s.scenes.map((x,n)=>{const j=active(j=>j.scene==x.id);return `<article class="card" data-scene="${x.id}">${x.image?`<img class="main" src="${x.image}" alt="${esc(x.text)}" data-view loading="lazy">`:`<div class="blank">${j?esc(j.message):'Not drawn yet'}</div>`}
+   <p>${j&&x.image?`<span class="tag">${esc(j.message)}</span>`:grade(x.match)} ${x.note&&!j?`<span class="warn">${esc(x.note)}</span>`:''}</p>
+   <div class="field"><label for="t${x.id}">Scene ${n+1}</label><textarea id="t${x.id}" data-k="text" dir="auto" style="min-height:84px">${esc(x.text)}</textarea><span class="ar">عدّل الوصف ثم اضغط Redo.</span></div>
+   <div class="field"><label for="c${x.id}">Caption</label><input id="c${x.id}" data-k="caption" dir="auto" value="${esc(x.caption)}"><span class="ar">الكلام اللي يطلع تحت الصورة في القصة، عربي أو إنجليزي.</span></div>
+   <div class="field"><label for="s${x.id}">Camera</label>${sel('s'+x.id,OPTS[1][2],x.shot).replace('<select','<select data-k="shot"')}</div>
+   <div class="row"><button data-redo${j?' disabled':''}>Redo</button><button data-bigger${j||!x.image?' disabled':''}>Bigger</button><button class="plain" data-rmscene>Delete</button></div><span class="ar">Redo: يرسم المشهد من جديد. Bigger: يكبّر الصورة للضعف بتفاصيل أكثر.</span></article>`}).join('')}</div>
+  <div class="field" style="margin-top:36px"><label for="moreText">Add a scene</label><textarea id="moreText" dir="auto" style="min-height:84px"></textarea><span class="ar">مشهد جديد بنفس الشخصيات يضاف لآخر القصة.</span></div><button data-more>Add scene</button>`}
+
+$('storyOpen').onchange=async e=>{const k=e.target.dataset.k;if(k)await api(`stories/${openStory}/scenes/${e.target.closest('[data-scene]').dataset.scene}`,{[k]:e.target.value})};
+$('storyOpen').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset,c=b.closest('[data-scene]'),base=c&&`stories/${openStory}/scenes/${c.dataset.scene}`,v=k=>c.querySelector(`[data-k=${k}]`).value;
+  if('close'in d){openStory=null;draw();scrollTo(0,0);return}
+  if('export'in d)return comic(S.stories.find(x=>x.id==openStory));
+  if('redo'in d)await api(base,{redo:true,text:v('text'),shot:v('shot'),caption:v('caption')});
+  if('bigger'in d)await api(base,{bigger:true});
+  if('rmscene'in d){if(!confirm('Delete this scene?'))return;await api(base,null,'DELETE')}
+  if('delstory'in d){if(!confirm('Delete the whole story?'))return;await api('stories/'+openStory,null,'DELETE');openStory=null}
+  if('more'in d)await api(`stories/${openStory}/scenes`,{text:$('moreText').value});
+  document.activeElement.blur();refresh()};
+$('storyList').onclick=e=>{const o=e.target.closest('[data-open]');if(o){openStory=o.dataset.open;draw();scrollTo(0,0)}};
+
+press($('storyGo'),async()=>{const s=await api('stories',{title:$('storyTitle').value,text:$('storyText').value,characters:[...cast.story],...opts('story')});$('storyText').value=$('storyTitle').value='';openStory=s.id;await refresh();scrollTo(0,0)});
+press($('imgGo'),async()=>{await api('image',{prompt:$('imgText').value,characters:[...cast.img],pose,...opts('img')});toast('Started. The picture will appear below.');refresh()});
+$('imgCards').onclick=async e=>{const d=e.target.closest('button')?.dataset;if(!d)return;
+  if(d.big)await api(`images/${d.big}/bigger`,{});
+  if(d.again){$('imgText').value=S.images.find(i=>i.id==d.again).prompt;scrollTo(0,0);return}
+  if(d.rm){if(!confirm('Delete this picture?'))return;await api('images/'+d.rm,null,'DELETE')}refresh()};
+upload('poseBtn','poseFile',d=>{pose=d;show('posePic',d);$('poseClear').hidden=false});
+$('poseClear').onclick=()=>{pose=null;show('posePic');$('poseClear').hidden=true};
+
+// characters
+const F=['name','gender','age','height','build','hair','facial_hair','outfit','extra'];
+function form(c){editing=c?.id||null;face=look=waitRead=waitFaces=null;F.forEach(k=>$('c-'+k).value=c?c[k]:({gender:'man',age:30,height:'average',build:'average'}[k]||''));
+  show('facePic',c?.face);show('lookPic',c?.look);$('faceChoices').innerHTML='';$('consent').checked=false;$('consentBox').hidden=true;$('charHead').textContent=c?'Edit '+c.name:'New character';$('charForm').hidden=false;$('charList').hidden=true;scrollTo(0,0)}
+const closeForm=()=>{$('charForm').hidden=true;$('charList').hidden=false;scrollTo(0,0)};
+$('charNew').onclick=()=>form(null);$('charBack').onclick=closeForm;
+const traits=()=>Object.fromEntries(F.map(k=>[k,$('c-'+k).value]));
+upload('faceBtn','faceFile',async d=>{face=d;show('facePic',d);$('faceChoices').innerHTML='';$('consentBox').hidden=false;waitRead=(await api('read-photo',{photo:d})).id;toast('Reading hair and clothes from the photo');poll()});
+upload('lookBtn','lookFile',d=>{look=d;show('lookPic',d)});
+press($('inventBtn'),async()=>{waitFaces=(await api('faces',traits())).id;$('faceChoices').innerHTML='';toast('Inventing three faces');poll()});
+$('faceChoices').onclick=e=>{const b=e.target.closest('button');if(!b)return;face=b.firstChild.src;show('facePic',face);$('consentBox').hidden=true;document.querySelectorAll('#faceChoices button').forEach(x=>x.setAttribute('aria-pressed',x==b))};
+$('charForm').onsubmit=async e=>{e.preventDefault();if(!$('consentBox').hidden&&!$('consent').checked)return toast('Please confirm the photo is you or someone who agreed');
+  $('charSave').disabled=true;try{await api('characters',{id:editing,...traits(),face,look});closeForm();toast('Saved');refresh()}catch{}finally{$('charSave').disabled=false}};
+$('charCards').onclick=async e=>{const d=e.target.closest('button')?.dataset;if(!d)return;
+  if(d.edit)return form(S.characters.find(c=>c.id==d.edit));
+  if(d.look)await api(`characters/${d.look}/look`,{});
+  if(d.del){if(!confirm('Delete this character?'))return;await api('characters/'+d.del,null,'DELETE')}refresh()};
+
+// viewer, phone, login
+document.addEventListener('click',e=>{if('view'in e.target.dataset){$('viewPic').src=$('viewSave').href=e.target.src;$('view').showModal()}});
+$('viewClose').onclick=()=>$('view').close();$('phoneClose').onclick=()=>$('phoneBox').close();
+press($('phone'),async()=>{const p=await api('phone');$('qr').src='/api/phone.png?'+Date.now();$('phoneText').textContent=`${p.url}   PIN: ${p.pin}`;$('phoneBox').showModal()});
+$('login').oncancel=e=>e.preventDefault();
+$('loginForm').onsubmit=async e=>{e.preventDefault();try{await api('login',{pin:$('pin').value});$('login').close();refresh()}catch{}};
+press($('stop'),async()=>{if(confirm('Stop everything that is being drawn?'))await api('stop',{})});
+
+// one page with every scene; the browser draws the captions so Arabic is shaped correctly
+async function comic(s){
+  const list=s.scenes.filter(x=>x.image);if(!list.length)return toast('No scenes are ready yet');
+  const pics=await Promise.all(list.map(x=>new Promise((ok,no)=>{const i=new Image;i.onload=()=>ok(i);i.onerror=no;i.src=x.image})));
+  const W=1600,G=32,cols=list.length>1?2:1,cw=(W-G*(cols+1))/cols,c=document.createElement('canvas'),g=c.getContext('2d'),font='500 32px system-ui,Tahoma,sans-serif';
+  const wrap=t=>{g.font=font;const out=[];let l='';for(const w of t.split(/\s+/).filter(Boolean)){if(l&&g.measureText(l+' '+w).width>cw-24){out.push(l);l=w}else l=l?l+' '+w:w}return l?[...out,l]:out};
+  const cells=list.map((x,i)=>({pic:pics[i],lines:wrap(x.caption||''),h:cw*pics[i].height/pics[i].width}));
+  let y=150;const rows=[];for(let i=0;i<cells.length;i+=cols){const r=cells.slice(i,i+cols),h=Math.max(...r.map(a=>a.h+(a.lines.length?a.lines.length*44+20:0)));rows.push([r,y]);y+=h+G}
+  const k=Math.min(1,Math.sqrt(16e6/(W*y)));c.width=W*k;c.height=y*k;g.scale(k,k);g.fillStyle='#fff';g.fillRect(0,0,W,y);g.fillStyle='#161616';g.textAlign='center';
+  g.font='800 60px system-ui,Tahoma,sans-serif';g.fillText(s.title,W/2,98,W-80);g.font=font;
+  for(const [r,top] of rows)r.forEach((a,i)=>{const x=G+i*(cw+G);g.drawImage(a.pic,x,top,cw,a.h);a.lines.forEach((l,n)=>{g.direction=/[\u0600-\u06ff]/.test(l)?'rtl':'ltr';g.fillText(l,x+cw/2,top+a.h+44+n*44)})});
+  c.toBlob(b=>{const u=URL.createObjectURL(b);$('viewPic').src=$('viewSave').href=u;$('viewSave').download='story.jpg';$('view').showModal()},'image/jpeg',.93)}
+
+async function refresh(){S=await api('state');paint();draw()}
+function paint(){
+  const run=S.jobs.find(j=>j.state=='running'),wait=S.jobs.filter(j=>j.state=='waiting').length;
+  $('busy').hidden=S.ready&&!run&&!wait&&!S.error;$('stop').hidden=!run&&!wait;
+  $('busyText').textContent=S.error||(run?`${run.message}${run.seconds?` (${run.seconds}s)`:''}${wait?`, ${wait} more waiting`:''}`:S.ready?'':'The image engine is starting, about 2 minutes')}
+async function poll(){
+  clearTimeout(poll.t);try{const j=await api('jobs');Object.assign(S,j);paint();
+   for(const x of S.jobs){if(x.state=='failed'&&!seen.has(x.id)){seen.add(x.id);if(last)toast(x.title+': '+x.message,9000)}
+    if(x.id==waitRead&&x.state=='done'){waitRead=null;for(const k of ['gender','hair','facial_hair','outfit','extra'])if(x.result[k]!=null)$('c-'+k).value=x.result[k];toast(x.result.faces?'Filled from the photo. Check the details below.':'I cannot see a clear face in this photo')}
+    if(x.id==waitFaces&&x.state=='done'){waitFaces=null;$('faceChoices').innerHTML=x.result.map(u=>`<button type="button" aria-pressed="false"><img src="${u}" alt="Invented face"></button>`).join('')}}
+   const now=S.jobs.map(x=>x.id+x.state+x.message).join();if(now!=last){last=now;S=await api('state');draw()}}catch(e){}
+  poll.t=setTimeout(poll,document.hidden?15000:2500)}
+document.addEventListener('visibilitychange',()=>document.hidden||poll());
+tab('story');refresh().catch(()=>{}).then(poll);
+}
+</script>
+</body>
+</html>
