@@ -153,7 +153,7 @@ class Forge:
                 self.ready = True
                 print("Ready.")
                 return
-            except OSError:
+            except (OSError, RuntimeError, ValueError):  # it answers 404 for a moment while starting
                 time.sleep(2)
 
     def call(self, path, body=None, timeout=1800):
