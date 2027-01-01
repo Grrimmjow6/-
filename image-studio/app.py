@@ -170,8 +170,8 @@ class Forge:
 forge = Forge()
 
 
-def unit(module, model, image, weight, end=1.0):
-    return dict(enabled=True, module=module, model=model, image=encode(image), weight=weight, guidance_end=end,
+def unit(module, model, image, weight, end=1.0, start=0.0):
+    return dict(enabled=True, module=module, model=model, image=encode(image), weight=weight, guidance_start=start, guidance_end=end,
                 pixel_perfect=not model.startswith("ip-adapter"), resize_mode="Crop and Resize",
                 control_mode="Balanced", save_detected_map=False)
 
@@ -194,16 +194,17 @@ def face_unit(image, weight):
 
 
 def look_unit(image, weight):
-    return unit("CLIP-ViT-H (IPAdapter)", model("ip-adapter-plus_sd15"), image, weight, 0.8)
+    # Starts late: the first steps decide the pose, and that must come from the scene, not from the reference.
+    return unit("CLIP-ViT-H (IPAdapter)", model("ip-adapter-plus_sd15"), image, weight, 0.9, 0.3)
 
 
 def pose_unit(image):
     return unit("openpose_full", model("control_v11p_sd15_openpose"), image, 0.8, 0.9)
 
 
-def draw(job, prompt, size, seed, units=(), init=None, denoise=0.45, steps=30):
+def draw(job, prompt, size, seed, units=(), init=None, denoise=0.45, steps=30, avoid=""):
     job.check()
-    body = dict(prompt=prompt, negative_prompt=NEGATIVE, steps=steps, sampler_name="DPM++ 2M", scheduler="Karras", cfg_scale=5,
+    body = dict(prompt=prompt, negative_prompt=NEGATIVE + avoid, steps=steps, sampler_name="DPM++ 2M", scheduler="Karras", cfg_scale=5,
                 width=size[0], height=size[1], seed=seed, save_images=False)
     if units:
         body["alwayson_scripts"] = {"ControlNet": {"args": list(units)}}
@@ -301,7 +302,7 @@ def person(c, outfit=True):
     build = " ".join(x for x in (c.get("height"), c.get("build")) if x and x != "average")
     parts = [f"{c.get('age') or 30} year old {build} {c.get('gender', 'man')}".replace("  ", " "), c.get("hair"), c.get("facial_hair")]
     if outfit and c.get("outfit"):
-        parts.append("wearing " + c["outfit"])
+        parts.append(f"(wearing {c['outfit']}:1.2)")
     return ", ".join(x.strip() for x in parts + [c.get("extra")] if x and x.strip())
 
 
@@ -340,12 +341,14 @@ def without_names(text, chars):
 def render(job, text, chars, size="portrait", shot="auto", light="auto", seed=None, pose=None, likeness=0.8, best=True):
     """Returns (picture, face similarity per character or None, seed, note)."""
     seed = seed if seed is not None else random.randrange(2 ** 31)
-    dims = SIZES.get(size, SIZES["portrait"])
+    if size not in SIZES:
+        size = "landscape" if len(chars) == 2 or shot == "wide" else "portrait"
+    dims = SIZES[size]
     scene = without_names(text, chars)
     who = " and ".join(person(c) for c in chars)
     if len(chars) == 2:
         who = f"two people side by side, on the left a {person(chars[0])}, on the right a {person(chars[1])}"
-    prompt = ", ".join(x for x in ("RAW photo", SHOTS.get(shot, ""), scene, who, LIGHTS.get(light, ""),
+    prompt = ", ".join(x for x in ("RAW photo", SHOTS.get(shot, ""), f"({scene}:1.3)" if chars else scene, who, LIGHTS.get(light, ""),
                                    "realistic skin texture, sharp focus, film grain, 50mm photo") if x)
     refs = [(Image.open(CHARS / c["id"] / "face.png").convert("RGB"),
              Image.open(CHARS / c["id"] / "look.png").convert("RGB") if (CHARS / c["id"] / "look.png").exists() else None) for c in chars]
@@ -359,7 +362,8 @@ def render(job, text, chars, size="portrait", shot="auto", light="auto", seed=No
             if refs[0][1] is not None:
                 units.append(look_unit(refs[0][1], 0.3))
         job.step("Drawing the scene")
-        img = draw(job, prompt + (f" {FACEID_LORA}" if len(chars) == 1 else ""), dims, seed, units)
+        img = draw(job, prompt + (f" {FACEID_LORA}" if len(chars) == 1 else ""), dims, seed, units,
+                   avoid="" if not chars or "camera" in text.lower() else ", looking at the camera, posing")
         found = faces.find(img) if chars else []
         if chars and len(found) < len(chars):
             return img, None, f"Only {len(found)} of {len(chars)} faces are visible"
@@ -627,8 +631,8 @@ def make_look(job, c):
     d = CHARS / c["id"]
     job.step("Drawing the full look")
     face = Image.open(d / "face.png").convert("RGB")
-    img = draw(job, f"RAW photo, full body shot of a {person(c)}, standing, facing the camera, head to toe, plain light grey studio background, "
-                    f"sharp focus {FACEID_LORA}", (512, 768), random.randrange(2 ** 31), [face_unit(face, 0.7)])
+    img = draw(job, f"(full body shot:1.4) of a {person(c)}, standing, facing the camera, (legs and shoes visible:1.3), head to toe, seen from a distance, plain white background, "
+                    f"sharp focus {FACEID_LORA}", (512, 832), random.randrange(2 ** 31), [face_unit(face, 0.5)], avoid=", cropped, close-up, out of frame")
     img.save(d / "look.png")
 
 
@@ -674,7 +678,7 @@ def delete_character(item: str):
 # single pictures
 
 def options(body):
-    return dict(size=body.get("size", "portrait"), shot=body.get("shot", "auto"), light=body.get("light", "auto"),
+    return dict(size=body.get("size", "auto"), shot=body.get("shot", "auto"), light=body.get("light", "auto"),
                 likeness=min(max(float(body.get("likeness", 0.8)), 0.3), 1.0), best=bool(body.get("best", True)))
 
 

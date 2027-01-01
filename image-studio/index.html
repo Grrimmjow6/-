@@ -161,7 +161,7 @@ const show=(id,src)=>{$(id).hidden=!src;if(src)$(id).src=src};
 
 // options shared by stories and pictures
 const OPTS=[
- ['size','Shape',[['portrait','Portrait'],['landscape','Landscape'],['square','Square']],'شكل الصورة: طولية للجوال، عرضية للمشاهد الواسعة، أو مربعة.'],
+ ['size','Shape',[['auto','Auto'],['portrait','Portrait'],['landscape','Landscape'],['square','Square']],'شكل الصورة. Auto يختار الأنسب، أو حدد: طولية للجوال، عرضية للمشاهد الواسعة، أو مربعة.'],
  ['shot','Camera',[['auto','Auto'],['close','Close-up'],['medium','Waist up'],['full','Full body'],['wide','Wide']],'بُعد الكاميرا. Close-up أدق للملامح، وFull body يبيّن اللبس والطول.'],
  ['light','Light',[['auto','Auto'],['day','Day'],['golden','Sunset'],['night','Night'],['indoor','Indoor'],['dramatic','Dramatic']],'الإضاءة والجو العام للصورة.']];
 const sel=(id,list,v)=>`<select id="${id}">${list.map(o=>`<option value="${o[0]}"${o[0]==v?' selected':''}>${o[1]}</option>`).join('')}</select>`;

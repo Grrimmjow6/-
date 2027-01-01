@@ -1,4 +1,4 @@
-"""Real run on this PC with invented people. usage: python selfcheck.py <step> ...   steps: sam lina solo duo"""
+"""Real run on this PC with invented people. usage: python selfcheck.py <step> ...   steps: sam lina looks solo duo"""
 import base64
 import json
 import os
@@ -64,8 +64,11 @@ try:
                        outfit="green coat, white scarf, black trousers")
             picks = finish(call("faces", who)["id"])
             call("characters", dict(who, face=picks[0]))
+        elif step == "looks":
+            for c in ids("Sam", "Lina"):
+                call(f"characters/{c}/look", {})
         elif step == "solo":
-            call("stories", dict(title="Solo", characters=ids("Sam"), text="Sam drinks coffee in an old cafe\nSam walks on a rainy street at night"))
+            call("stories", dict(title="Solo", characters=ids("Sam"), text="Sam drinks from a coffee cup in an old cafe\nSam runs down a rainy street at night, full body"))
         elif step == "duo":
             call("stories", dict(title="Duo", characters=ids("Sam", "Lina"), size="landscape", text="Sam and Lina talk in a cozy cafe"))
         finish()
