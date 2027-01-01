@@ -7,5 +7,5 @@ Save characters (face and full look), then write one scene per line to get reali
 - Pictures and characters stay on the PC in `studio-data`.
 - Needs Realistic Vision 5.1, IP-Adapter FaceID Plus v2 (and its LoRA), IP-Adapter Plus, OpenPose, the InsightFace `buffalo_l` models and the
   `reference-and-infinite` Forge extension (used by Bigger).
-- The page is protected by a PIN, but travels over plain HTTP: use it on your own network only, do not forward the port.
+- There is no password: anyone on the same network can open the page. Use it on your own network only, do not forward the port.
 - Use photos of yourself or of people who agreed.

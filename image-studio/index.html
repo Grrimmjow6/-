@@ -136,8 +136,6 @@ dialog{border:0;border-radius:16px;padding:22px;width:min(560px,calc(100vw - 24p
 <nav><button data-tab="story">Story</button><button data-tab="characters">Characters</button><button data-tab="image">Picture</button></nav>
 <div id="toast" role="alert" hidden></div>
 
-<dialog id="login"><form id="loginForm"><h2>Enter PIN</h2><span class="ar">الرقم السري يطلع في نافذة Story Studio السوداء على الكمبيوتر.</span>
-  <div class="field"><label for="pin">PIN</label><input id="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div><button class="go">Open</button></form></dialog>
 <dialog id="phoneBox"><h2>Use on your phone</h2><span class="ar">صوّر المربع بكاميرا الجوال. لازم الجوال والكمبيوتر على نفس الشبكة، والكمبيوتر صاحي.</span>
   <p><img id="qr" alt="QR code for the phone" style="width:min(280px,100%);display:block;margin:auto"></p><p id="phoneText" style="text-align:center;overflow-wrap:anywhere"></p><button id="phoneClose">Close</button></dialog>
 <dialog id="view"><img id="viewPic" alt="Full picture"><div class="row" id="pager" style="margin-top:10px" hidden><button id="pagePrev">Back</button><span class="tag" id="pageNo"></span><button id="pageNext">Next</button></div><div class="row" style="margin-top:10px"><button id="viewClose">Close</button><a id="viewSave" download="picture.png"><button tabindex="-1">Save</button></a></div>
@@ -153,7 +151,6 @@ const toast=(t,ms=6000)=>{$('toast').textContent=t;$('toast').hidden=false;clear
 async function api(path,body,method){
   const r=await fetch('/api/'+path,{method:method||(body?'POST':'GET'),headers:{'x-studio':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
   const j=await r.json().catch(()=>({}));
-  if(r.status==401){if(!$('login').open)$('login').showModal();throw Error('PIN needed')}
   if(!r.ok){toast(typeof j.detail=='string'?j.detail:'Something went wrong');throw Error(j.detail)}
   return j}
 const press=(el,f)=>el.onclick=async()=>{el.disabled=true;try{await f()}catch(e){console.warn(e)}finally{el.disabled=false}};
@@ -257,12 +254,10 @@ $('charCards').onclick=async e=>{const d=e.target.closest('button')?.dataset;if(
   if(d.look)await api(`characters/${d.look}/look`,{});
   if(d.del){if(!confirm('Delete this character?'))return;await api('characters/'+d.del,null,'DELETE')}refresh()};
 
-// viewer, phone, login
+// viewer, phone
 document.addEventListener('click',e=>{if('view'in e.target.dataset){$('pager').hidden=true;$('viewSave').download='picture.png';$('viewPic').src=$('viewSave').href=e.target.src;$('view').showModal()}});
 $('viewClose').onclick=()=>$('view').close();$('phoneClose').onclick=()=>$('phoneBox').close();
-press($('phone'),async()=>{const p=await api('phone');$('qr').src='/api/phone.png?'+Date.now();$('phoneText').textContent=`${p.url}   PIN: ${p.pin}`;$('phoneBox').showModal()});
-$('login').oncancel=e=>e.preventDefault();
-$('loginForm').onsubmit=async e=>{e.preventDefault();try{await api('login',{pin:$('pin').value});$('login').close();refresh()}catch{}};
+press($('phone'),async()=>{const p=await api('phone');$('qr').src='/api/phone.png?'+Date.now();$('phoneText').textContent=p.url;$('phoneBox').showModal()});
 press($('stop'),async()=>{if(confirm('Stop everything that is being drawn?'))await api('stop',{})});
 
 // comic pages: panels cropped around the faces, speech bubbles placed away from every face, drawn by the browser so Arabic is shaped correctly

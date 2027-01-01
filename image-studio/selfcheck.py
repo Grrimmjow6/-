@@ -18,9 +18,8 @@ server = subprocess.Popen([sys.executable, str(HERE / "app.py")], env=dict(os.en
 
 
 def call(path, body=None):
-    token = json.loads((DATA / "access.json").read_text())["token"]
     req = urllib.request.Request(URL + path, json.dumps(body).encode() if body is not None else None,
-                                 {"Content-Type": "application/json", "x-studio": "1", "Cookie": "studio=" + token})
+                                 {"Content-Type": "application/json", "x-studio": "1"})
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=120) as r:
         return json.loads(r.read())
 

@@ -11,7 +11,6 @@ import os
 import queue
 import random
 import re
-import secrets
 import shutil
 import socket
 import subprocess
@@ -26,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 HERE = Path(__file__).resolve().parent
@@ -717,27 +716,10 @@ def worker():
 # ---------------------------------------------------------------- web
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-access = read_json(DATA / "access.json") or dict(pin=f"{secrets.randbelow(10 ** 6):06d}", token=secrets.token_urlsafe(32))
-write_json(DATA / "access.json", access)
-failures = []
-
-
-def check_pin(pin):
-    now = time.time()
-    failures[:] = [t for t in failures if now - t < 900]
-    if len(failures) >= 10:
-        raise HTTPException(429, "Too many wrong tries, wait 15 minutes")
-    if not secrets.compare_digest(str(pin).encode(), access["pin"].encode()):
-        failures.append(now)
-        raise HTTPException(403, "Wrong PIN")
 
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    path = request.url.path
-    signed_in = secrets.compare_digest(request.cookies.get("studio", "").encode(), access["token"].encode())
-    if path not in ("/", "/api/login") and not signed_in:
-        return JSONResponse({"detail": "PIN needed"}, 401)
     if request.method != "GET" and request.headers.get("x-studio") != "1":  # other websites cannot send this header
         return JSONResponse({"detail": "Refused"}, 403)
     response = await call_next(request)
@@ -746,23 +728,9 @@ async def guard(request: Request, call_next):
     return response
 
 
-def sign_in(response):
-    response.set_cookie("studio", access["token"], max_age=86400 * 180, httponly=True, samesite="lax")
-    return response
-
-
 @app.get("/")
-def home(pin: str = ""):
-    if pin:
-        check_pin(pin)
-        return sign_in(RedirectResponse("/"))
+def home():
     return FileResponse(HERE / "index.html", headers={"Cache-Control": "no-cache"})
-
-
-@app.post("/api/login")
-def login(body: dict):
-    check_pin(body.get("pin", ""))
-    return sign_in(JSONResponse({"ok": True}))
 
 
 def lan_address():
@@ -776,13 +744,13 @@ def lan_address():
 
 @app.get("/api/phone")
 def phone():
-    return dict(url=f"http://{lan_address()}:{PORT}", pin=access["pin"])
+    return dict(url=f"http://{lan_address()}:{PORT}")
 
 
 @app.get("/api/phone.png")
 def phone_code():
     import cv2
-    code = cv2.QRCodeEncoder.create().encode(f"http://{lan_address()}:{PORT}/?pin={access['pin']}")
+    code = cv2.QRCodeEncoder.create().encode(f"http://{lan_address()}:{PORT}/")
     img = ImageOps.expand(Image.fromarray(code), 4, 255)
     buf = io.BytesIO()
     img.resize((img.width * 8, img.height * 8), Image.NEAREST).save(buf, "PNG")
@@ -1194,12 +1162,12 @@ def main():
     import uvicorn
     forge.start()
     threading.Thread(target=worker, daemon=True).start()
-    local = f"http://127.0.0.1:{PORT}/?pin={access['pin']}"
+    local = f"http://127.0.0.1:{PORT}/"
     if os.environ.get("STUDIO_NO_BROWSER") != "1":
         threading.Timer(2, webbrowser.open, [local]).start()
     print("Story Studio is starting. Keep this window open while you use it.")
     print(f"On this PC: http://127.0.0.1:{PORT}")
-    print(f"On your phone (same Wi-Fi): http://{lan_address()}:{PORT}   PIN: {access['pin']}")
+    print(f"On your phone (same Wi-Fi): http://{lan_address()}:{PORT}")
     uvicorn.run(app, host="0.0.0.0", port=PORT, access_log=False, log_level="warning")
 
 
