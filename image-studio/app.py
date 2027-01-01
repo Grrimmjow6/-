@@ -190,8 +190,9 @@ def model(prefix):
     return found
 
 
-def face_unit(image, weight):
-    return unit("InsightFace+CLIP-H (IPAdapter)", model("ip-adapter-faceid-plusv2_sd15"), image, weight)
+def face_units(images, weight):
+    """One unit per photo, sharing the strength, so that several photos average into one face."""
+    return [unit("InsightFace+CLIP-H (IPAdapter)", model("ip-adapter-faceid-plusv2_sd15"), i, weight / len(images)) for i in images]
 
 
 def look_unit(image, weight):
@@ -320,27 +321,98 @@ def read_look(img):
                 outfit=color + top, extra="" if glasses == "no glasses" else glasses, faces=len(found))
 
 
-COLORS = ["black", "white", "grey", "navy blue", "light blue", "blue", "red", "green", "brown", "beige", "yellow", "pink", "purple", "orange"]
+COLORS = {  # several shades each: the nearest one decides the name, and the correction goes to the nearest right shade
+    "black": ["#0c0c0e", "#1d1d20"], "white": ["#f2f2f0", "#dcdad4", "#c4c4c4"], "grey": ["#8b8b8d", "#5f6063", "#a9a9ab"],
+    "navy blue": ["#16213f", "#1f2d52", "#101829"], "light blue": ["#9dbfe0", "#7fa8d4"], "blue": ["#2454b0", "#3a6ea5", "#1c3f8a"],
+    "red": ["#b3161c", "#7d1218", "#d23a35"], "green": ["#1f5a34", "#3c7d48", "#16382a", "#5fa066"], "brown": ["#5a3a22", "#7b5233", "#3b2718"],
+    "beige": ["#cdb791", "#b9a27e"], "yellow": ["#e2b91f", "#d8c24a"], "pink": ["#e58fac", "#d9648f"], "purple": ["#5d2f86", "#8a5cb0"],
+    "orange": ["#d9701c", "#b8581a"], "olive": ["#4f5230", "#6b6c3e"]}
+OTHER_NAMES = {"gray": "grey", "navy": "navy blue", "dark blue": "navy blue", "cream": "white", "burgundy": "red", "maroon": "red",
+               "tan": "beige", "khaki": "beige", "sky blue": "light blue", "violet": "purple", "dark green": "green"}
+GARMENTS = [  # words -> labels of the clothes model
+    (r"scarf|shawl|keffiyeh|shemagh|hijab", (17,)), (r"hat|cap|beanie|turban", (1,)), (r"shoes?|boots?|sneakers?|sandals?|heels", (9, 10)),
+    (r"trousers|jeans|pants|shorts|leggings", (6,)), (r"skirt", (5,)), (r"suit", (4, 6)), (r"dress|thobe|abaya|robe|gown", (4, 7)),
+    (r"coat|jacket|blazer|hoodie|sweater|jumper|cardigan|shirt|t-shirt|tshirt|blouse|top|vest|polo|turtleneck", (4,))]
 
 
-def clothes_score(img, face, outfit):
-    """0..1: do the two main garments have the colours that were asked for? None when the text names no colour."""
-    wanted = []
-    for part in re.split(r",| and | with ", outfit.lower().replace("gray", "grey")):
+def lab(rgb):
+    import cv2
+    return cv2.cvtColor(np.asarray(rgb, dtype=np.float32).reshape(1, -1, 3) / 255, cv2.COLOR_RGB2LAB)[0]
+
+
+def garments(outfit):
+    """Read "green coat, white scarf" as [(colour, labels)]. Pieces that the clothes model cannot tell apart are left alone."""
+    found, used = [], {}
+    any_color = "|".join([*COLORS, *OTHER_NAMES])
+    text = re.sub(rf"\b({any_color}) and ({any_color})\b", "patterned", outfit.lower())  # two colours on one garment
+    for part in re.split(r",|\band\b|\bwith\b|\bover\b", text):
+        for word, name in sorted(OTHER_NAMES.items(), key=lambda x: -len(x[0])):
+            part = re.sub(rf"\b{word}\b(?! blue)", name, part)
         color = next((c for c in sorted(COLORS, key=len, reverse=True) if re.search(rf"\b{c}\b", part)), None)
-        thing = re.sub(rf"\b{color}\b", "", part).strip() if color else ""
-        if thing:
-            wanted.append((color, re.sub(r"\s+", " ", thing)))
-    if not wanted:
-        return None
-    body = crop_around(img, face, 1.3, -0.9, 1.3, 5)
-    if min(body.size) < 32:
-        return None
-    total = 0
-    for color, thing in wanted[:2]:
-        chances = dict(zip(COLORS, eye.scores(body, [f"a person wearing a {c} {thing}" for c in COLORS])))
-        total += chances[color] + (chances["blue"] * .5 if color == "navy blue" else 0)
-    return total / len(wanted[:2])
+        labels = next((l for words, l in GARMENTS if re.search(rf"\b({words})\b", part)), None)
+        if labels:
+            for l in labels:
+                used[l] = used.get(l, 0) + 1
+            if color and not re.search(r"patterned|striped|stripes|plaid|check|floral|camo", part):
+                found.append((color, labels))
+    return [(c, labels) for c, labels in found if all(used[l] == 1 for l in labels)]
+
+
+class Wardrobe:
+    model = None
+
+    def maps(self, img):
+        """How likely every pixel belongs to each garment, at picture size."""
+        import torch
+        if self.model is None:
+            from transformers import SegformerForSemanticSegmentation, SegformerImageProcessor
+            os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+            at = dict(cache_dir=str(DATA / "hf"), revision="584abc1e1d260e23c0fc627c5217a09b2b461046")
+            self.proc = SegformerImageProcessor.from_pretrained("mattmdjaga/segformer_b2_clothes", **at)
+            self.model = SegformerForSemanticSegmentation.from_pretrained("mattmdjaga/segformer_b2_clothes", use_safetensors=True, **at).eval()
+        with torch.inference_mode():
+            out = self.model(**self.proc(images=img, return_tensors="pt")).logits
+            out = torch.nn.functional.interpolate(out, size=(img.height, img.width), mode="bilinear", align_corners=False)
+            return out[0].softmax(0).numpy()
+
+    def correct(self, img, outfit, box=None):
+        """Give wrongly coloured garments the colour from the description, keeping folds and light.
+        Returns the share of visible garments that were already right or could be corrected, None when nothing can be judged."""
+        import cv2
+        wanted = garments(outfit)
+        if not wanted:
+            return None
+        box = [int(v) for v in box or (0, 0, *img.size)]
+        part = img.crop(box)
+        maps = self.maps(part)
+        color = cv2.cvtColor(np.asarray(part, dtype=np.float32) / 255, cv2.COLOR_RGB2LAB)
+        shades = {n: lab([[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in hexes]) for n, hexes in COLORS.items()}
+        seen = changed = 0
+        for name, labels in wanted:
+            alpha = maps[list(labels)].sum(0)
+            sure = alpha > 0.7
+            if sure.mean() < 0.004:
+                continue  # not in the picture
+            seen += 1
+            middle = np.median(color[sure], axis=0)
+            far = {n: np.linalg.norm(x - middle, axis=1) for n, x in shades.items()}
+            if min(far, key=lambda n: far[n].min()) == name or far[name].min() < 14:
+                continue
+            goal = shades[name][int(far[name].argmin())]
+            contrast = 0.75 if goal[0] < 30 else 1.0
+            new = np.empty_like(color)
+            new[..., 0] = np.clip(goal[0] + (color[..., 0] - middle[0]) * contrast, 2, 98)
+            new[..., 1:] = goal[1:] + (color[..., 1:] - middle[1:]) * 0.3
+            mix = np.clip((alpha - 0.35) / 0.4, 0, 1)[..., None]
+            color = color * (1 - mix) + new * mix
+            changed += 1
+        if changed:
+            out = np.clip(cv2.cvtColor(color.astype(np.float32), cv2.COLOR_LAB2RGB) * 255, 0, 255).astype(np.uint8)
+            img.paste(Image.fromarray(out), box[:2])
+        return 1.0 if seen else None
+
+
+wardrobe = Wardrobe()
 
 
 def is_split(img):
@@ -402,13 +474,31 @@ def without_names(text, chars):
     return text
 
 
+def biggest(found):
+    return max(found, key=lambda x: x[0][2] - x[0][0])
+
+
+def more_photos(c):
+    return sorted((CHARS / c["id"]).glob("more-*.png"))
+
+
 def references(c):
-    """(face photo, full look or None, identity vector or None)"""
+    """(up to three face photos, full look or None, average identity or None)"""
     d = CHARS / c["id"]
-    face = Image.open(d / "face.png").convert("RGB")
-    found = faces.find(face)
-    return (face, Image.open(d / "look.png").convert("RGB") if (d / "look.png").exists() else None,
-            max(found, key=lambda x: x[0][2] - x[0][0])[1] if found else None)
+    photos = []
+    for path in [d / "face.png"] + more_photos(c):
+        img = Image.open(path).convert("RGB")
+        found = faces.find(img)
+        photos.append((img, biggest(found)[1] if found else None))
+    known = [v for _, v in photos if v is not None]
+    mean = None
+    if known:
+        mean = np.mean(known, axis=0)
+        mean = mean / np.linalg.norm(mean)
+    # The main photo always counts; of the others, take the two most typical ones.
+    others = sorted((x for x in photos[1:] if x[1] is not None), key=lambda x: -float(np.dot(x[1], mean)))[:2]
+    return ([photos[0][0]] + [x[0] for x in others],
+            Image.open(d / "look.png").convert("RGB") if (d / "look.png").exists() else None, mean)
 
 
 def likeness_of(img, refs):
@@ -428,16 +518,28 @@ def fix_faces(job, img, chars, refs, seed, likeness=0.8, light=""):
         job.step("Perfecting the face" if len(chars) == 1 else f"Perfecting face {i + 1} of {len(chars)}")
         redraw(job, img, fit_box((x1 + x2) / 2, (y1 + y2) / 2, side, side, img), (512, 512),
                f"RAW photo, close-up face of a {person(c, outfit=False)}, {light}, detailed skin, sharp focus {FACEID_LORA}",
-               [face_unit(ref[0], min(1.0, likeness + 0.15))], seed + 20 + i, 0.45, True)
+               face_units(ref[0], min(1.0, likeness + 0.15)), seed + 20 + i, 0.45, True)
+
+
+hand_tool = None
+
+
+def hand_shapes(img):
+    """Depth picture of a correct hand for every hand found. Runs on the processor: the graphics card is full."""
+    global hand_tool
+    if hand_tool is None:
+        from hand_refiner import MeshGraphormerDetector
+        hand_tool = MeshGraphormerDetector.from_pretrained("hr16/ControlNet-HandRefiner-pruned", device="cpu",
+                                                           cache_dir=str(ROOT / "webui" / "models" / "ControlNetPreprocessor" / "hand_refiner"))
+    depth, _, _ = hand_tool(np.asarray(img), output_type="np", detect_resolution=min(img.size), mask_bbox_padding=30)
+    return Image.fromarray(np.asarray(depth).astype(np.uint8)).convert("RGB")
 
 
 def fix_hands(job, img, seed):
     """Fit a five-finger hand model over every hand and draw the hand again along it. Returns how many were redrawn."""
     import cv2
     job.step("Checking the hands")
-    shape = Image.open(io.BytesIO(base64.b64decode(forge.call("/controlnet/detect", dict(
-        controlnet_module="depth_hand_refiner", controlnet_input_images=[encode(img)], controlnet_processor_res=min(img.size)))["images"][0]))).convert("RGB")
-    shape = shape.resize(img.size, Image.BILINEAR)
+    shape = hand_shapes(img).resize(img.size, Image.BILINEAR)
     drawn = cv2.dilate((np.asarray(shape)[:, :, 0] > 10).astype(np.uint8), np.ones((25, 25), np.uint8))  # hands that touch count as one
     _, _, stats, _ = cv2.connectedComponentsWithStats(drawn)
     boxes = sorted(((int(x), int(y), int(w), int(h)) for x, y, w, h, area in stats[1:] if area > 1200), key=lambda b: -b[2] * b[3])[:4]
@@ -475,33 +577,31 @@ def render(job, text, chars, size="auto", shot="auto", light="auto", seed=None, 
     units = [pose_unit(pose)] if pose else []
     if len(chars) == 1:
         prompt += " " + FACEID_LORA
-        units.append(face_unit(refs[0][0], likeness))
+        units += face_units(refs[0][0], likeness)
         if refs[0][1] is not None:
             units.append(look_unit(refs[0][1], 0.3))
 
     # 1. The scene. Draw again when somebody is missing, extra, or dressed wrongly, and keep the best try.
     tries = []
     for n in range(3 if best else 1):
-        job.step("Drawing the scene" if n == 0 else f"{tries[-1][2] or 'Wrong clothes'}, drawing again")
+        job.step("Drawing the scene" if n == 0 else f"{tries[-1][1]}, drawing again")
         img = draw(job, prompt, dims, seed + n * 1000, units,
                    avoid="" if not chars or "camera" in text.lower() else ", looking at the camera, posing")
-        found, problem, clothes = [], "", None
+        found, problem = [], ""
         if chars:
             found, total = faces.find(img), faces.count(img)
             if len(found) < len(chars):
                 problem = f"Only {len(found)} of {len(chars)} faces are visible"
             elif total > len(chars):
                 problem = "An extra person appeared"
-            elif len(chars) == 1 and chars[0].get("outfit"):
-                clothes = clothes_score(img, found[0][0], chars[0]["outfit"])
         if is_split(img):
             problem = "The picture was split in two"
-        tries.append((not problem, 1 if clothes is None else clothes, problem, n, img))
-        if not problem and (clothes is None or clothes >= 0.35):
+        tries.append((not problem, problem, n, img))
+        if not problem:
             break
-    ok, clothes, note, n, img = max(tries, key=lambda t: (t[0], t[1], -t[3]))
+    _, note, n, img = max(tries, key=lambda t: (t[0], -t[2]))
     seed += n * 1000
-    report = dict(seed=seed, note=note, match=None, hands=None, clothes=None if not chars else round(clothes, 2), order=[c["id"] for c in chars])
+    report = dict(seed=seed, note=note, match=None, hands=None, clothes=None, order=[c["id"] for c in chars])
     if not best:
         report["match"] = likeness_of(img, refs) if chars else None
         return img, report
@@ -517,29 +617,23 @@ def render(job, text, chars, size="auto", shot="auto", light="auto", seed=None, 
             if seen == [chars[1]["gender"], chars[0]["gender"]]:
                 chars, refs = chars[::-1], refs[::-1]
                 report["order"].reverse()
-        middle, scores = (boxes[0][2] + boxes[1][0]) / 2, []
+        middle = (boxes[0][2] + boxes[1][0]) / 2
         for i, (x1, y1, x2, y2) in enumerate(boxes):
             h = y2 - y1
             left, right = (0, middle) if i == 0 else (middle, img.width)
             w = min(h * 4, right - left)
             cx = min(max((x1 + x2) / 2, left + w / 2), right - w / 2)
-            takes = []
-            for n in range(2):
-                job.step(f"Applying {i + 1} of 2 characters" + (", correcting the clothes" if n else ""))
-                take = img.copy()
-                # The second take trusts the words instead of the full-look picture, which may carry the wrong colour.
-                extra = [look_unit(refs[i][1], 0.45)] if refs[i][1] is not None and n == 0 else []
-                about = person(chars[i]).replace(":1.2)", ":1.5)") if n else person(chars[i])
-                redraw(job, take, fit_box(cx, y1 + h * 1.7, w, w * 1.5, img), (512, 768),
-                       f"RAW photo, {about}, {scene}, {glow}, sharp focus {FACEID_LORA}",
-                       [face_unit(refs[i][0], likeness)] + extra, seed + 10 + i + n * 100, 0.78 if n else 0.68, False)
-                score = clothes_score(take, (x1, y1, x2, y2), chars[i].get("outfit", ""))
-                takes.append((1 if score is None else score, -n, take))
-                if score is None or score >= 0.35:
-                    break
-            score, _, img = max(takes, key=lambda t: t[:2])
-            scores.append(score)
-        report["clothes"] = round(min(scores), 2)
+            job.step(f"Applying {i + 1} of 2 characters")
+            redraw(job, img, fit_box(cx, y1 + h * 1.7, w, w * 1.5, img), (512, 768),
+                   f"RAW photo, {person(chars[i])}, {scene}, {glow}, sharp focus {FACEID_LORA}",
+                   face_units(refs[i][0], likeness) + ([look_unit(refs[i][1], 0.45)] if refs[i][1] is not None else []),
+                   seed + 10 + i, 0.68, False)
+    if chars and boxes:
+        job.step("Checking the clothes")
+        cuts = [0, int((boxes[0][2] + boxes[1][0]) / 2), img.width] if len(chars) == 2 and len(boxes) == 2 else [0, img.width]
+        marks = [wardrobe.correct(img, c.get("outfit", ""), (left, 0, right, img.height)) for c, left, right in zip(chars, cuts, cuts[1:])]
+        marks = [m for m in marks if m is not None]
+        report["clothes"] = min(marks) if marks else None
 
     # 3. Hands first, faces last, so that nothing touches the finished faces.
     if chars:
@@ -697,7 +791,7 @@ def files(path: str):
 
 def char_view(c):
     d = CHARS / c["id"]
-    return dict(c, face=url(d / "face.png"), look=url(d / "look.png"))
+    return dict(c, face=url(d / "face.png"), look=url(d / "look.png"), more=[url(p) for p in more_photos(c)])
 
 
 def story_view(s):
@@ -773,19 +867,22 @@ def suggest_faces(body: dict):
 def make_look(job, c):
     d = CHARS / c["id"]
     job.step("Drawing the full look")
-    face = Image.open(d / "face.png").convert("RGB")
-    tries = []
+    photos = references(c)[0]
     for n in range(3):
-        job.step(f"Full look, try {n + 1}")
-        img = draw(job, f"(full body shot:1.4) of a {person(c).replace(':1.2)', f':{1.2 + n * .15:.2f})')}, standing, facing the camera, (legs and shoes visible:1.3), head to toe, seen from a distance, plain white background, "
-                        f"sharp focus {FACEID_LORA}", (512, 832), random.randrange(2 ** 31), [face_unit(face, 0.5)], avoid=", cropped, close-up, out of frame")
-        found = faces.find(img)
-        score = clothes_score(img, found[0][0], c["outfit"]) if found and c.get("outfit") else (1 if found else 0)
-        tries.append((1 if score is None else score, img))
-        if tries[-1][0] >= 0.6:
+        img = draw(job, f"(full body shot:1.4) of a {person(c)}, standing, facing the camera, (legs and shoes visible:1.3), head to toe, seen from a distance, "
+                        f"plain white background, sharp focus {FACEID_LORA}", (512, 832), random.randrange(2 ** 31), face_units(photos, 0.5),
+                   avoid=", cropped, close-up, out of frame, hat")
+        if faces.count(img) == 1:
             break
-    img = max(tries, key=lambda t: t[0])[1]
+    wardrobe.correct(img, c.get("outfit", ""))
     img.save(d / "look.png")
+
+
+def own_face(photo, found, main):
+    """In a group photo keep only the surroundings of this character's face."""
+    if len(found) == 1:
+        return photo
+    return crop_around(photo, max(found, key=lambda f: float(np.dot(main, f[1])))[0], .5, .6, .5, .5)
 
 
 @app.post("/api/characters")
@@ -800,15 +897,42 @@ def save_character(body: dict):
         raise HTTPException(400, "Add a face first")
     if face is not None and not faces.find(face):
         raise HTTPException(400, "I cannot see a clear face in this photo")
+    main = biggest(faces.find(face if face is not None else Image.open(CHARS / old["id"] / "face.png").convert("RGB")))[1]
+    kept, fresh = set(), []
+    for n, item in enumerate(body.get("more") or [], 1):
+        if str(item).startswith("data:"):
+            photo = decode(item)
+            found = faces.find(photo)
+            if not found:
+                raise HTTPException(400, f"Extra photo {n}: I cannot see a clear face")
+            if max(float(np.dot(main, f[1])) for f in found) < 0.3:
+                raise HTTPException(400, f"Extra photo {n} looks like a different person")
+            fresh.append(own_face(photo, found, main))
+        else:
+            name = str(item).split("?")[0].rsplit("/", 1)[-1]
+            if face is not None and old:  # a new main photo: do the older photos still show the same person?
+                path = next((p for p in more_photos(old) if p.name == name), None)
+                found = faces.find(Image.open(path).convert("RGB")) if path else []
+                if not found or max(float(np.dot(main, f[1])) for f in found) < 0.3:
+                    raise HTTPException(400, f"Extra photo {n} looks like a different person")
+            kept.add(name)
+    if len(kept) + len(fresh) > 4:
+        raise HTTPException(400, "Up to 5 photos in total")
     c.update(id=old["id"] if old else new_id(), created=old["created"] if old else time.time())
     d = CHARS / c["id"]
     d.mkdir(exist_ok=True)
     if face is not None:
         face.save(d / "face.png")
+    if "more" in body:
+        for path in more_photos(c):
+            if path.name not in kept:
+                path.unlink()
+        for photo in fresh:
+            photo.save(d / f"more-{new_id()}.png")
     if look is not None:
         look.save(d / "look.png")
     write_json(d / "info.json", c)
-    changed = old is None or face is not None or any(old.get(k) != c[k] for k in FIELDS if k != "name")
+    changed = old is None or face is not None or fresh or any(old.get(k) != c[k] for k in FIELDS if k != "name")
     if look is None and changed:
         add_job(f"Full look: {c['name']}", lambda job: make_look(job, c), kind="look", character=c["id"])
     return char_view(c)
