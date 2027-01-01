@@ -97,9 +97,8 @@ dialog{border:0;border-radius:16px;padding:22px;width:min(560px,calc(100vw - 24p
       <div class="faces" id="faceChoices"></div>
       <div class="row" style="margin-top:12px"><button type="button" id="moreBtn">Add more photos</button></div>
       <input type="file" id="moreFile" accept="image/jpeg,image/png,image/webp" multiple hidden>
-      <span class="ar"><b>Add more photos:</b> أضف لين 4 صور ثانية لنفس الشخص من زوايا وإضاءات مختلفة، عشان الملامح تطلع أدق. اضغط على الصورة عشان تشيلها.</span>
-      <div class="faces" id="moreList"></div>
-      <label class="check" id="consentBox" style="margin-top:14px" hidden><input type="checkbox" id="consent"><span>This is me, or someone who agreed<span class="ar">الصورة لي، أو لشخص موافق على استخدامها.</span></span></label></div>
+      <span class="ar"><b>Add more photos:</b> أضف لين 4 صور ثانية لنفس الشخص من زوايا وإضاءات مختلفة، عشان الملامح تطلع أدق. اضغط على الصورة عشان تشيلها. لو خلطت صور أشخاص مختلفين بيطلع وجه مدموج منهم.</span>
+      <div class="faces" id="moreList"></div></div>
     <div class="two">
       <div class="field"><label for="c-gender">Type</label><select id="c-gender"><option>man<option>woman<option>boy<option>girl</select><span class="ar">رجل، امرأة، ولد، بنت.</span></div>
       <div class="field"><label for="c-age">Age</label><input id="c-age" type="number" min="3" max="100" value="30" inputmode="numeric"><span class="ar">العمر الظاهر في الصور.</span></div>
@@ -237,19 +236,19 @@ $('poseClear').onclick=()=>{pose=null;show('posePic');$('poseClear').hidden=true
 // characters
 const F=['name','gender','age','height','build','hair','facial_hair','outfit','extra'];
 function form(c){editing=c?.id||null;face=look=waitRead=waitFaces=null;F.forEach(k=>$('c-'+k).value=c?c[k]:({gender:'man',age:30,height:'average',build:'average'}[k]||''));
-  more=[...(c?.more||[])];showMore();show('facePic',c?.face);show('lookPic',c?.look);$('faceChoices').innerHTML='';$('consent').checked=false;$('consentBox').hidden=true;$('charHead').textContent=c?'Edit '+c.name:'New character';$('charForm').hidden=false;$('charList').hidden=true;scrollTo(0,0)}
+  more=[...(c?.more||[])];showMore();show('facePic',c?.face);show('lookPic',c?.look);$('faceChoices').innerHTML='';$('charHead').textContent=c?'Edit '+c.name:'New character';$('charForm').hidden=false;$('charList').hidden=true;scrollTo(0,0)}
 let more=[];const showMore=()=>{$('moreList').innerHTML=more.map((u,i)=>`<button type="button" data-i="${i}" aria-label="Remove photo ${i+1}"><img src="${u}" alt="Extra photo ${i+1}"></button>`).join('');$('moreBtn').disabled=more.length>3};
 $('moreList').onclick=e=>{const b=e.target.closest('button');if(b){more.splice(+b.dataset.i,1);showMore()}};
 $('moreBtn').onclick=()=>$('moreFile').click();
-$('moreFile').onchange=async e=>{const f=[...e.target.files];e.target.value='';if(!f.length)return;if(more.length+f.length>4)toast('Up to 5 photos in total');for(const x of f.slice(0,4-more.length))more.push(await shrink(x));$('consentBox').hidden=false;showMore()};
+$('moreFile').onchange=async e=>{const f=[...e.target.files];e.target.value='';if(!f.length)return;if(more.length+f.length>4)toast('Up to 5 photos in total');for(const x of f.slice(0,4-more.length))more.push(await shrink(x));showMore()};
 const closeForm=()=>{$('charForm').hidden=true;$('charList').hidden=false;scrollTo(0,0)};
 $('charNew').onclick=()=>form(null);$('charBack').onclick=closeForm;
 const traits=()=>Object.fromEntries(F.map(k=>[k,$('c-'+k).value]));
-upload('faceBtn','faceFile',async d=>{face=d;show('facePic',d);$('faceChoices').innerHTML='';$('consentBox').hidden=false;waitRead=(await api('read-photo',{photo:d})).id;toast('Reading hair and clothes from the photo');poll()});
+upload('faceBtn','faceFile',async d=>{face=d;show('facePic',d);$('faceChoices').innerHTML='';waitRead=(await api('read-photo',{photo:d})).id;toast('Reading hair and clothes from the photo');poll()});
 upload('lookBtn','lookFile',d=>{look=d;show('lookPic',d)});
 press($('inventBtn'),async()=>{waitFaces=(await api('faces',traits())).id;$('faceChoices').innerHTML='';toast('Inventing three faces');poll()});
-$('faceChoices').onclick=e=>{const b=e.target.closest('button');if(!b)return;face=b.firstChild.src;show('facePic',face);more=[];showMore();$('consentBox').hidden=true;document.querySelectorAll('#faceChoices button').forEach(x=>x.setAttribute('aria-pressed',x==b))};
-$('charForm').onsubmit=async e=>{e.preventDefault();if(!$('consentBox').hidden&&!$('consent').checked)return toast('Please confirm the photo is you or someone who agreed');
+$('faceChoices').onclick=e=>{const b=e.target.closest('button');if(!b)return;face=b.firstChild.src;show('facePic',face);more=[];showMore();document.querySelectorAll('#faceChoices button').forEach(x=>x.setAttribute('aria-pressed',x==b))};
+$('charForm').onsubmit=async e=>{e.preventDefault();
   $('charSave').disabled=true;try{await api('characters',{id:editing,...traits(),face,look,more});closeForm();toast('Saved');refresh()}catch{}finally{$('charSave').disabled=false}};
 $('charCards').onclick=async e=>{const d=e.target.closest('button')?.dataset;if(!d)return;
   if(d.edit)return form(S.characters.find(c=>c.id==d.edit));

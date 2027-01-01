@@ -905,16 +905,9 @@ def save_character(body: dict):
             found = faces.find(photo)
             if not found:
                 raise HTTPException(400, f"Extra photo {n}: I cannot see a clear face")
-            if max(float(np.dot(main, f[1])) for f in found) < 0.3:
-                raise HTTPException(400, f"Extra photo {n} looks like a different person")
             fresh.append(own_face(photo, found, main))
         else:
             name = str(item).split("?")[0].rsplit("/", 1)[-1]
-            if face is not None and old:  # a new main photo: do the older photos still show the same person?
-                path = next((p for p in more_photos(old) if p.name == name), None)
-                found = faces.find(Image.open(path).convert("RGB")) if path else []
-                if not found or max(float(np.dot(main, f[1])) for f in found) < 0.3:
-                    raise HTTPException(400, f"Extra photo {n} looks like a different person")
             kept.add(name)
     if len(kept) + len(fresh) > 4:
         raise HTTPException(400, "Up to 5 photos in total")
