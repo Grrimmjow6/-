@@ -206,7 +206,7 @@ def pose_unit(image):
 
 def draw(job, prompt, size, seed, units=(), init=None, denoise=0.45, steps=30, avoid=""):
     job.check()
-    body = dict(prompt=prompt, negative_prompt=NEGATIVE + avoid, steps=steps, sampler_name="DPM++ 2M", scheduler="Karras", cfg_scale=5,
+    body = dict(prompt=prompt, negative_prompt=NEGATIVE + avoid + getattr(job, "negative", ""), steps=steps, sampler_name="DPM++ 2M", scheduler="Karras", cfg_scale=5,
                 width=size[0], height=size[1], seed=seed, save_images=False)
     if units:
         body["alwayson_scripts"] = {"ControlNet": {"args": list(units)}}
@@ -559,8 +559,9 @@ def fix_hands(job, img, seed):
     return done
 
 
-def render(job, text, chars, size="auto", shot="auto", light="auto", seed=None, pose=None, likeness=0.8, best=True):
+def render(job, text, chars, size="auto", shot="auto", light="auto", seed=None, pose=None, likeness=0.8, best=True, negative=""):
     """Draw, check and repair one picture. Returns the picture and a report."""
+    job.negative = f", {negative}" if negative else ""  # the user's own words, added to every pass of this picture
     seed = seed if seed is not None else random.randrange(2 ** 31)
     if size not in SIZES:
         size = "landscape" if len(chars) == 2 or shot == "wide" else "portrait"
@@ -955,7 +956,8 @@ def delete_character(item: str):
 
 def options(body):
     return dict(size=body.get("size", "auto"), shot=body.get("shot", "auto"), light=body.get("light", "auto"),
-                likeness=min(max(float(body.get("likeness", 0.8)), 0.3), 1.0), best=bool(body.get("best", True)))
+                likeness=min(max(float(body.get("likeness", 0.8)), 0.3), 1.0), best=bool(body.get("best", True)),
+                negative=str(body.get("negative", "")).strip(" ,")[:1000])
 
 
 @app.post("/api/image")

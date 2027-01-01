@@ -170,9 +170,10 @@ const OPTS=[
 const sel=(id,list,v)=>`<select id="${id}">${list.map(o=>`<option value="${o[0]}"${o[0]==v?' selected':''}>${o[1]}</option>`).join('')}</select>`;
 function optHTML(p){return OPTS.filter(o=>p=='img'||o[0]!='shot').map(([k,n,l,a])=>`<div class="field"><label for="${p}-${k}">${n}</label>${sel(p+'-'+k,l)}<span class="ar">${a}</span></div>`).join('')+
  `<div class="field"><label for="${p}-likeness">Likeness</label><input type="range" id="${p}-likeness" min=".5" max="1" step=".05" value=".8"><span class="ar">قوة الالتزام بملامح الشخصية. 0.8 هو الأفضل، والأعلى يقلل تنوع التعابير.</span></div>
+ <div class="field"><label for="${p}-negative">Negative prompt</label><input id="${p}-negative" placeholder="glasses, text, crowd"><span class="ar">أشياء ما تبيها تطلع في الصورة، بالإنجليزي وبينها فاصلة. تنضاف على القائمة الأساسية اللي تمنع التشوهات والعُري.</span></div>
  <label class="check"><input type="checkbox" id="${p}-best" checked><span>Best quality<span class="ar">يفحص كل صورة ويصلحها: عدد الأشخاص، ألوان اللبس، الأصابع، والوجه. لو طفيته يصير أسرع بكثير بس بدون فحص.</span></span></label>`}
 $('storyOpts').innerHTML=optHTML('story');$('imgOpts').innerHTML=optHTML('img');
-const opts=p=>({size:$(p+'-size').value,shot:$(p+'-shot')?.value,light:$(p+'-light').value,likeness:+$(p+'-likeness').value,best:$(p+'-best').checked});
+const opts=p=>({size:$(p+'-size').value,shot:$(p+'-shot')?.value,light:$(p+'-light').value,likeness:+$(p+'-likeness').value,best:$(p+'-best').checked,negative:$(p+'-negative').value});
 
 function tab(t){for(const x of ['story','characters','image'])$('tab-'+x).hidden=x!=t;document.querySelectorAll('nav button').forEach(b=>b.dataset.tab==t?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));scrollTo(0,0)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
