@@ -1077,8 +1077,8 @@ def split_speech(line, names):
         speech.append((max(said)[1] + ": " if said else "") + (m[1] or m[2]).strip())
         rest = re.sub(r"(?:\s*\b(?:says|said|asks|shouts|whispers|replies)\b\s*[,:]?|\s*:)\s*$", " ", rest)
     rest = re.sub(r"\s+", " ", rest + line[at:]).strip(" ,")
-    for n in names:  # "... in the street. Lina" -> the name only introduced the quote
-        rest = re.sub(rf"(?<=[.!?])\s*{re.escape(n)}$", "", rest, flags=re.I)
+    if names:  # "... in the street. Lina Sam" -> those names only introduced the quotes
+        rest = re.sub(rf"(?<=[.!?])(?:\s*\b(?:{'|'.join(map(re.escape, names))})\b)+$", "", rest, flags=re.I)
     return (rest, "\n".join(speech)) if speech else (line, "")
 
 
