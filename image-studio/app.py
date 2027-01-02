@@ -908,7 +908,8 @@ def render_flux(job, text, chars, size, shot, light, seed, pose, best, negative)
     if chars:
         if alone:
             parts.append("Only one person in the picture." if len(chars) == 1 else "Only these two people in the picture.")
-        parts.append("The facial expression is clear and strong and fits the scene.")
+        parts.append("The facial expression is clear and strong and fits the scene. Everyone is caught in the middle of the action in a natural new pose, "
+                     "with moving arms and legs where the scene asks for it, not standing straight like in the reference images.")
         if "camera" not in text.lower():
             parts.append("Candid, nobody looks at the camera.")
     if pose:
