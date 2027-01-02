@@ -108,12 +108,12 @@ dialog{border:0;border-radius:16px;padding:22px;width:min(560px,calc(100vw - 24p
     </div>
     <div class="field"><label for="c-hair">Hair</label><input id="c-hair" placeholder="short black hair" list="l-hair"><datalist id="l-hair"><option>short black hair<option>curly black hair<option>short brown hair<option>long black hair<option>bald head<option>grey hair</datalist><span class="ar">لون الشعر وطوله وشكله، أو غطاء الرأس.</span></div>
     <div class="field"><label for="c-facial_hair">Beard</label><input id="c-facial_hair" placeholder="short black beard" list="l-beard"><datalist id="l-beard"><option>clean shaven<option>light stubble<option>short black beard<option>full black beard<option>mustache</datalist><span class="ar">اللحية أو الشنب. اكتب الطول واللون عشان ما تتغير بين الصور.</span></div>
-    <div class="field"><label for="c-outfit">Outfit</label><input id="c-outfit" placeholder="black leather jacket, white t-shirt, blue jeans"><span class="ar">اللبس الثابت في كل الصور. كل ما ذكرت ألوان وقطع أكثر، ثبت أكثر.</span></div>
+    <div class="field"><label for="c-outfit">Outfit</label><input id="c-outfit" placeholder="black leather jacket, white t-shirt, blue jeans"><span class="ar">اللبس الثابت في كل الصور. كل ما ذكرت ألوان وقطع أكثر، ثبت أكثر. طول الأكمام يتحدد من صورته الكاملة، أو اكتبه بنفسك مثل short sleeves.</span></div>
     <div class="field"><label for="c-extra">Always visible details</label><input id="c-extra" placeholder="round glasses, silver watch"><span class="ar">علامات تميزه دايم: نظارة، ساعة، ندبة.</span></div>
     <div class="field"><b>Full look photo (optional)</b>
       <div class="drop"><img id="lookPic" alt="Full look" hidden><button type="button" id="lookBtn">Upload full body</button></div>
       <input type="file" id="lookFile" accept="image/jpeg,image/png,image/webp" hidden>
-      <span class="ar">صورة كاملة باللبس. لو تركتها، يرسم له صورة كاملة بنفسه ويستخدمها مرجع للبس.</span></div>
+      <span class="ar">صورة كاملة باللبس. لو تركتها، يرسم له صورة كاملة بنفسه ويستخدمها مرجع للبس. ومع FLUX.3 يجهز بعد وجهه من الجنب عشان تثبت الملامح في كل الزوايا.</span></div>
     <button class="go" id="charSave">Save character</button>
     <div class="row" style="margin-top:10px"><button type="button" class="plain" id="charBack">Cancel</button></div>
   </form>
@@ -125,6 +125,7 @@ dialog{border:0;border-radius:16px;padding:22px;width:min(560px,calc(100vw - 24p
   <div class="field"><label for="imgText">Prompt</label><textarea id="imgText" dir="auto" placeholder="a man sitting on a rooftop, city skyline behind him, sunset"></textarea>
     <span class="ar">وصف الصورة بالإنجليزي: مين، وش يسوي، ووين. الجودة والواقعية تنضاف تلقائيًا.</span></div>
   <div class="field"><b>Character (optional)</b><div class="pick" id="imgCast"></div><span class="ar">اختر شخصية أو ثنتين ليظهرون بنفس شكلهم المحفوظ.</span></div>
+  <div class="field"><label for="imgOutfit">Outfit (optional)</label><textarea id="imgOutfit" style="min-height:64px" placeholder="Sara: long red winter coat, black boots"></textarea><span class="ar">لبس مختلف للشخصية في هذي الصورة بس، بالإنجليزي. لو تركتها فاضية يبقى لبسها الأصلي.</span></div>
   <div class="field"><b>Pose photo (optional)</b><div class="drop"><img id="posePic" alt="Pose" hidden><div class="row"><button id="poseBtn">Upload pose</button><button class="plain" id="poseClear" hidden>Remove</button></div></div>
     <input type="file" id="poseFile" accept="image/jpeg,image/png,image/webp" hidden>
     <span class="ar">ياخذ وضعية الجسم فقط من الصورة، بدون الوجه ولا اللبس.</span></div>
@@ -193,9 +194,9 @@ function picker(id,key,max){const set=cast[key];for(const x of [...set])if(!S.ch
 function draw(){
   models();
   picker('storyCast','story',6);picker('imgCast','img',2);
-  $('charCards').innerHTML=S.characters.map(c=>{const j=active(j=>j.character==c.id);return `<article class="card"><div class="looks"><img src="${c.face}" alt="Face of ${esc(c.name)}" data-view>${c.look?`<img src="${c.look}" alt="Full look of ${esc(c.name)}" data-view>`:`<div class="blank">${j?'Drawing the full look':'No full look yet'}</div>`}</div>
-    <h3 style="margin-top:10px">${esc(c.name)}</h3><p>${esc([c.age,c.height!='average'&&c.height,c.build!='average'&&c.build,c.gender,c.hair,c.facial_hair,c.outfit,c.extra].filter(Boolean).join(', '))}</p>
-    <div class="row"><button data-edit="${c.id}">Edit</button><button data-look="${c.id}"${j?' disabled':''}>New look</button><button class="plain" data-del="${c.id}">Delete</button></div><span class="ar">New look: يعيد رسم صورته الكاملة لو اللبس ما عجبك.</span></article>`}).join('');
+  $('charCards').innerHTML=S.characters.map(c=>{const j=active(j=>j.character==c.id);return `<article class="card"><div class="looks"><img src="${c.face}" alt="Face of ${esc(c.name)}" data-view>${c.look?`<img src="${c.look}" alt="Full look of ${esc(c.name)}" data-view>`:`<div class="blank">${j?'Drawing the full look':'No full look yet'}</div>`}${(c.angles||[]).map(a=>`<img src="${a}" alt="${esc(c.name)} from the side" data-view style="height:130px">`).join('')}</div>
+    <h3 style="margin-top:10px">${esc(c.name)}</h3><p>${esc([c.age,c.height!='average'&&c.height,c.build!='average'&&c.build,c.gender,c.hair,c.facial_hair,c.outfit,c.sleeves,c.extra].filter(Boolean).join(', '))}</p>
+    <div class="row"><button data-edit="${c.id}">Edit</button><button data-look="${c.id}"${j?' disabled':''}>New look</button><button class="plain" data-del="${c.id}">Delete</button></div><span class="ar">New look: يعيد رسم صورته الكاملة لو اللبس ما عجبك. الصور الصغيرة: وجهه من زوايا مختلفة.</span></article>`}).join('');
   $('imgCards').innerHTML=S.images.map(i=>{const j=active(j=>j.item==i.id);return `<article class="card"><img class="main" src="${i.image}" alt="${esc(i.prompt)}" data-view loading="lazy"><p>${esc(i.prompt)}</p><p>${checks(i)} <span class="tag">${i.size.join(' × ')}</span> ${i.note?`<span class="warn">${esc(i.note)}</span>`:''}</p>
     <div class="row" data-id="${i.id}">${fixes}<button data-big="${i.id}">Bigger</button><button data-again="${i.id}">Reuse prompt</button><button class="plain" data-rm="${i.id}">Delete</button></div>${fixHelp}</article>`}).join('');
   $('storyList').innerHTML=S.stories.length?`<h2 style="margin-top:44px">Your stories</h2><div class="grid">${S.stories.map(s=>{const p=s.scenes.find(x=>x.image);return `<article class="card">${p?`<img class="main" src="${p.image}" alt="" loading="lazy">`:'<div class="blank">Not drawn yet</div>'}<h3 style="margin-top:10px" dir="auto">${esc(s.title)}</h3><p>${s.scenes.filter(x=>x.image).length} of ${s.scenes.length} scenes ready</p><button data-open="${s.id}">Open</button></article>`}).join('')}</div>`:'';
@@ -209,6 +210,7 @@ function drawStory(){
   <div class="grid">${s.scenes.map((x,n)=>{const j=active(j=>j.scene==x.id);return `<article class="card" data-scene="${x.id}">${x.image?`<img class="main" src="${x.image}" alt="${esc(x.text)}" data-view loading="lazy">`:`<div class="blank">${j?esc(j.message):'Not drawn yet'}</div>`}
    <p>${j&&x.image?`<span class="tag">${esc(j.message)}</span>`:checks(x)} ${x.note&&!j?`<span class="warn">${esc(x.note)}</span>`:''}</p>
    <div class="field"><label for="t${x.id}">Scene ${n+1}</label><textarea id="t${x.id}" data-k="text" dir="auto" style="min-height:84px">${esc(x.text)}</textarea><span class="ar">عدّل الوصف ثم اضغط Redo.</span></div>
+   <div class="field"><label for="o${x.id}">Outfit in this scene</label><textarea id="o${x.id}" data-k="outfit" style="min-height:64px" placeholder="Sara: long red winter coat, black boots">${esc(x.outfit||'')}</textarea><span class="ar">لو تبي لبس مختلف في هذا المشهد بس، اكتب اسم الشخصية ثم اللبس بالإنجليزي واضغط Redo. لو تركتها فاضية يبقى اللبس الأصلي. نفس الكلام في مشهد ثاني يرجّع نفس اللبس.</span></div>
    <div class="field"><label for="b${x.id}">Speech</label><textarea id="b${x.id}" data-k="speech" dir="auto" style="min-height:64px" placeholder="Sam: Who is there?">${esc(x.speech||'')}</textarea><span class="ar">كلام الشخصيات. كل سطر فقاعة، واكتب اسم المتكلم قبلها، مثل Sam: Hello. يتغير في الصفحة على طول بدون إعادة رسم.</span></div>
    <div class="field"><label for="c${x.id}">Caption</label><input id="c${x.id}" data-k="caption" dir="auto" value="${esc(x.caption)}"><span class="ar">كلام الراوي، يطلع في مستطيل فوق الصورة. مثال: Later that night.</span></div>
    <div class="field"><label for="s${x.id}">Camera</label>${sel('s'+x.id,OPTS[1][2],x.shot).replace('<select','<select data-k="shot"')}</div>
@@ -219,7 +221,7 @@ $('storyOpen').onchange=async e=>{const k=e.target.dataset.k;if(k)await api(`sto
 $('storyOpen').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset,c=b.closest('[data-scene]'),base=c&&`stories/${openStory}/scenes/${c.dataset.scene}`,v=k=>c.querySelector(`[data-k=${k}]`).value;
   if('close'in d){openStory=null;draw();scrollTo(0,0);return}
   if('export'in d)return comic(S.stories.find(x=>x.id==openStory));
-  if('redo'in d)await api(base,{redo:true,text:v('text'),shot:v('shot'),caption:v('caption'),speech:v('speech')});
+  if('redo'in d)await api(base,{redo:true,text:v('text'),shot:v('shot'),outfit:v('outfit'),caption:v('caption'),speech:v('speech')});
   if('bigger'in d)await api(base,{bigger:true});
   if(d.fix)await api(base+'/fix',{what:d.fix});
   if('rmscene'in d){if(!confirm('Delete this scene?'))return;await api(base,null,'DELETE')}
@@ -229,7 +231,7 @@ $('storyOpen').onclick=async e=>{const b=e.target.closest('button');if(!b)return
 $('storyList').onclick=e=>{const o=e.target.closest('[data-open]');if(o){openStory=o.dataset.open;draw();scrollTo(0,0)}};
 
 press($('storyGo'),async()=>{const s=await api('stories',{title:$('storyTitle').value,text:$('storyText').value,characters:[...cast.story],...opts('story')});$('storyText').value=$('storyTitle').value='';openStory=s.id;await refresh();scrollTo(0,0)});
-press($('imgGo'),async()=>{await api('image',{prompt:$('imgText').value,characters:[...cast.img],pose,...opts('img')});toast('Started. The picture will appear below.');refresh()});
+press($('imgGo'),async()=>{await api('image',{prompt:$('imgText').value,outfit:$('imgOutfit').value,characters:[...cast.img],pose,...opts('img')});toast('Started. The picture will appear below.');refresh()});
 $('imgCards').onclick=async e=>{const d=e.target.closest('button')?.dataset;if(!d)return;
   if(d.big)await api(`images/${d.big}/bigger`,{});
   if(d.fix)await api(`images/${e.target.closest('[data-id]').dataset.id}/fix`,{what:d.fix});

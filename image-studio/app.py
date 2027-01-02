@@ -5,6 +5,7 @@ Console output stays ASCII: a Windows console may not be able to print Arabic.
 """
 import atexit
 import base64
+import hashlib
 import io
 import json
 import os
@@ -359,6 +360,14 @@ class Faces:
         with self.lock:
             return self.search(img)
 
+    def turn(self, img):
+        """How far the biggest face looks to the side, in degrees (0 = straight at the camera)."""
+        with self.lock:
+            self.search(img)
+            found = self.app.get(np.asarray(img.convert("RGB"))[:, :, ::-1].copy())
+        face = max(found, key=lambda f: f.bbox[2] - f.bbox[0], default=None)
+        return abs(float(face.pose[1])) if face is not None and face.get("pose") is not None else 0.0
+
     def count(self, img):
         """Every clearly visible face, including smaller ones that find() ignores."""
         with self.lock:
@@ -555,7 +564,8 @@ def person(c, outfit=True):
     build = " ".join(x for x in (c.get("height"), c.get("build")) if x and x != "average")
     parts = [f"{c.get('age') or 30} year old {build} {c.get('gender', 'man')}".replace("  ", " "), c.get("hair"), c.get("facial_hair")]
     if outfit and c.get("outfit"):
-        parts.append(f"(wearing {c['outfit']}:1.2)")
+        sleeves = f", {c['sleeves']}" if c.get("sleeves") and "sleeve" not in c["outfit"].lower() else ""
+        parts.append(f"(wearing {c['outfit']}{sleeves}:1.2)")
     return ", ".join(x.strip() for x in parts + [c.get("extra")] if x and x.strip())
 
 
@@ -612,7 +622,7 @@ def more_photos(c):
 
 
 def references(c):
-    """(up to three face photos, full look or None, average identity or None)"""
+    """(up to three face photos, full look or None, identity vectors or None)"""
     d = CHARS / c["id"]
     photos = []
     for path in [d / "face.png"] + more_photos(c):
@@ -626,15 +636,79 @@ def references(c):
         mean = mean / np.linalg.norm(mean)
     # The main photo always counts; of the others, take the two most typical ones.
     others = sorted((x for x in photos[1:] if x[1] is not None), key=lambda x: -float(np.dot(x[1], mean)))[:2]
-    return ([photos[0][0]] + [x[0] for x in others],
-            Image.open(d / "look.png").convert("RGB") if (d / "look.png").exists() else None, mean)
+    vectors = [mean] if known else []
+    for path in angles(c) if known else ():  # a face from the side is compared with the same face from the side
+        found = faces.find(Image.open(path).convert("RGB"))
+        if found and float(np.dot(biggest(found)[1], mean)) > 0.35:
+            vectors.append(biggest(found)[1])
+    look = Path(c.get("look_file") or d / "look.png")
+    return ([photos[0][0]] + [x[0] for x in others], Image.open(look).convert("RGB") if look.exists() else None,
+            np.stack(vectors) if vectors else None)
+
+
+def angles(c):
+    return sorted((CHARS / c["id"]).glob("angle-*.png"))
+
+
+def set_sleeves(c, look):
+    """Name the sleeve length seen on the full look, so that it stays the same in every picture."""
+    c["sleeves"] = "" if "sleeve" in c.get("outfit", "").lower() else eye.pick(look, ["long sleeves", "short sleeves", "no sleeves"], "a person wearing clothes with {}")
+
+
+# clothes for one scene
+
+WEAR = r"(?:wearing|wears|dressed in|changes into|changed into|puts on)"
+PIECES = "|".join(words for words, _ in GARMENTS) + r"|scrubs|uniform|clothes|pyjamas|pajamas|outfit|costume|tracksuit|swimsuit|armor|apron"
+
+
+def wanted_outfit(c, text, outfit, others):
+    """Clothes asked for in the Outfit box ("Sara: red coat") or in the scene itself ("Sara wears a red coat")."""
+    alone = not others
+    for line in outfit.splitlines():
+        name, colon, clothes = line.partition(":")
+        if colon and name.strip().lower() == c["name"].lower():
+            return clothes.strip()
+        if not colon and line.strip() and alone:
+            return line.strip()
+    one = rf"[^,.;\"]{{0,60}}?\b(?:{PIECES})\b"
+    clothes = rf"{WEAR}\s+({one}(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and|with|over)\s+){one})*)"
+    if alone:
+        found = re.search(rf"\b{clothes}", text, re.I)
+    else:  # nobody else may be named between the name and the clothes
+        someone = "|".join(re.escape(n) for n in others)
+        found = re.search(rf"(?<!\w){re.escape(c['name'])}(?!\w)(?:(?!\b(?:{someone})\b)[^.;]){{0,25}}?\b{clothes}", text, re.I)
+    return found[1].strip() if found else ""
+
+
+def dressed(job, chars, text, outfit):
+    """The characters as they are dressed in this scene. A new outfit is drawn once and then reused, so it also stays the same."""
+    out = []
+    for c in chars:
+        clothes = wanted_outfit(c, text, outfit, [x["name"] for x in chars if x is not c])
+        clothes = re.sub(r"^(?:an?|the|his|her)\s+", "", clothes, flags=re.I)
+        if not clothes or clothes.lower() == c.get("outfit", "").lower():
+            out.append(c)
+            continue
+        key = re.sub(r"\W+", " ", clothes.lower()).strip()
+        path = CHARS / c["id"] / "outfits" / f"{hashlib.sha1(key.encode()).hexdigest()[:12]}.png"
+        new = dict(c, outfit=clothes, sleeves="")
+        if not path.exists():
+            path.parent.mkdir(exist_ok=True)
+            picked = job.model, job.kind
+            job.for_photos()
+            draw_look(job, new, path, f"Drawing {c['name']}'s new outfit", change=True)
+            job.model, job.kind = picked
+            set_sleeves(new, Image.open(path).convert("RGB"))
+            write_json(path.with_suffix(".json"), dict(outfit=clothes, sleeves=new["sleeves"]))
+        out.append(dict(new, sleeves=(read_json(path.with_suffix(".json")) or {}).get("sleeves", ""), look_file=str(path)))
+    return out
 
 
 def likeness_of(img, refs):
     found = faces.find(img)
     if len(found) < len(refs):
         return None
-    return [float(np.dot(r[2], f[1])) if r[2] is not None else 0.0 for r, f in zip(refs, found)]
+    return [float((r[2] @ f[1]).max()) if r[2] is not None else 0.0 for r, f in zip(refs, found)]
 
 
 def fix_faces(job, img, chars, refs, seed, likeness=0.8, light=""):
@@ -722,24 +796,58 @@ def head_of(img, side):
     return img.crop([int(v) for v in box]).resize((side, side), Image.LANCZOS)
 
 
-def flux_cast(chars, refs, shot):
-    """Reference pictures and the sentences that say who is on which picture."""
+ANGLES = {"angle-1": "turned 45 degrees to the side, three-quarter view, both eyes visible", "angle-2": "seen exactly from the side, full profile view, one eye visible"}
+
+
+def make_angles(job, c):
+    """Save the face from the side. Taken from the user's own photos when one of them shows it, otherwise drawn."""
+    d = CHARS / c["id"]
+    missing = [a for a in ANGLES if not (d / f"{a}.png").exists()]
+    if not missing:
+        return
+    turned = [(faces.turn(img), img) for img in (Image.open(p).convert("RGB") for p in more_photos(c))]
+    for a in missing:
+        low, high = (25, 50) if a == "angle-1" else (50, 100)
+        own = next((img for t, img in turned if low <= t < high), None)
+        if own is not None:
+            head_of(own, 448).save(d / f"{a}.png")
+            continue
+        job.step(f"Learning {c['name']}'s face from the side")
+        who = c.get("gender", "man")
+        photo = Image.open(d / "face.png").convert("RGB")
+        flux.draw(job, f"{FLUX_STYLE} Photo of the head and shoulders of the {who} from image 1, {ANGLES[a]}. The head and body are turned, the eyes look in the same "
+                       f"direction as the nose, not at the camera. Exactly the same person, face shape, nose, hair and skin: {traits(c)}. Calm face, plain light grey background.",
+                  (448, 448), random.randrange(2 ** 31), [head_of(photo, 320)]).save(d / f"{a}.png")
+
+
+def sheet(c, photos, look, single):
+    """One reference picture per person: clothes at the left, the face from several angles at the right.
+    Separate pictures would cost the card so much memory that drawing becomes three times slower."""
+    k = 224 if single else 192
+    heads = [head_of(photos[0], k)] + [Image.open(p).convert("RGB").resize((k, k), Image.LANCZOS) for p in angles(c)]
+    if single and len(photos) > 1:
+        heads.append(head_of(photos[1], k))
+    heads = heads[:4 if single else 2]
+    wide = (len(heads) + 1) // 2
+    left = k if look is not None else 0
+    out = Image.new("RGB", (left + wide * k, 2 * k), "#d8d8d8")
+    if look is not None:
+        small = look.resize((round(look.width * 2 * k / look.height), 2 * k), Image.LANCZOS)
+        out.paste(small, ((k - small.width) // 2, 0))
+    for n, head in enumerate(heads):
+        out.paste(head, (left + n // 2 * k, n % 2 * k))
+    return out
+
+
+def flux_cast(chars, refs):
+    """One reference sheet per person and the sentences that say who is who."""
     images, lines = [], []
-    pair = len(chars) == 2
     for i, (c, (photos, look, _)) in enumerate(zip(chars, refs)):
         who = c.get("gender", "man")
-        first = len(images) + 1
-        for photo in photos[:1 if pair else 2]:
-            images.append(head_of(photo, 256 if pair or len(photos) > 1 else 320))
-        shown = f"image {first}" if len(images) == first else f"images {first} and {first + 1}"
-        line = f"The {who} has exactly the face from {shown}"
-        if pair:
-            line = f"On the {'left' if i == 0 else 'right'} is the {who} with exactly the face from {shown}"
-        if look is not None and shot != "close":
-            images.append(within(look, *((240, 448) if pair else (288, 528))))
-            line += f" and the clothes from image {len(images)}"
-        lines.append(f"{line}: {traits(c)}.")
-    return images, " ".join(lines)
+        images.append(sheet(c, photos, look, len(chars) == 1))
+        place = f"The {who} in the picture" if len(chars) == 1 else f"The {who} on the {'left' if i == 0 else 'right'} side of the picture"
+        lines.append(f"{place} is the person from reference image {i + 1}, with exactly the same face{' and exactly the same clothes and sleeve length' if look is not None else ''}: {traits(c)}.")
+    return images, " ".join(lines) + " The reference images only show what people look like, do not copy their layout, pose or background."
 
 
 def flux_scene(text, chars):
@@ -750,6 +858,14 @@ def flux_scene(text, chars):
             who += " on the left" if i == 0 else " on the right"
         text = re.sub(rf"(?<!\w){re.escape(c['name'])}(?!\w)", who, text, flags=re.I)
     return text[:1].upper() + text[1:].rstrip(" .,") + "."
+
+
+def face_strip(c, photos):
+    heads = [head_of(photos[0], 224)] + [Image.open(p).convert("RGB").resize((224, 224), Image.LANCZOS) for p in angles(c)]
+    out = Image.new("RGB", (224 * len(heads), 224))
+    for n, head in enumerate(heads):
+        out.paste(head, (224 * n, 0))
+    return out
 
 
 def fix_faces_flux(job, img, chars, refs, seed, scene="", only_weak=False):
@@ -765,9 +881,9 @@ def fix_faces_flux(job, img, chars, refs, seed, scene="", only_weak=False):
         job.step("Perfecting the face" if len(chars) == 1 else f"Perfecting face {i + 1} of {len(chars)}")
         new = img.copy()
         who = c.get("gender", "man")
-        redraw(job, new, area, (size, size), f"{FLUX_STYLE} {scene} Close-up of the {who}, with exactly the face from image 1: {traits(c)}. "
+        redraw(job, new, area, (size, size), f"{FLUX_STYLE} {scene} Close-up of the {who}, with exactly the face that image 1 shows from several angles: {traits(c)}. "
                "Keep the head direction, the expression, the clothes, the background and the light.", (), seed + 20 + i, 0.6, True,
-               refs=[head_of(p, 256) for p in ref[0][:2]])
+               refs=[face_strip(c, ref[0])])
         after = likeness_of(new, refs)
         if after and (not before or after[i] > before[i]):
             img.paste(new)
@@ -779,8 +895,10 @@ def render_flux(job, text, chars, size, shot, light, seed, pose, best, negative)
     wide = len(chars) == 2 or shot == "wide"
     dims = FLUX_SIZES.get(size) or FLUX_SIZES["landscape" if wide else "panel"]
     scene = flux_scene(text, chars)
+    for c in chars:
+        make_angles(job, c)
     refs = [references(c) for c in chars]
-    images, who = flux_cast(chars, refs, shot)
+    images, who = flux_cast(chars, refs) if chars else ([], "")
     parts = [FLUX_STYLE, scene, f"{SHOTS[shot].capitalize()}." if SHOTS.get(shot) else "", who]
     alone = bool(chars) and not re.search(rf"\b(?:{OTHERS})\b", text, re.I)  # the scene asks for nobody else
     if chars:
@@ -841,10 +959,12 @@ def render_anime(job, text, chars, size, shot, light, seed, best):
     return img, dict(seed=seed, note="", match=None, hands=None, clothes=None, order=[c["id"] for c in chars])
 
 
-def render(job, text, chars, size="auto", shot="auto", light="auto", seed=None, pose=None, likeness=0.8, best=True, negative=""):
+def render(job, text, chars, size="auto", shot="auto", light="auto", seed=None, pose=None, likeness=0.8, best=True, negative="", outfit=""):
     """Draw, check and repair one picture. Returns the picture and a report."""
     job.negative = f", {negative}" if negative else ""  # the user's own words, added to every pass of this picture
     seed = seed if seed is not None else random.randrange(2 ** 31)
+    chars = dressed(job, chars, text, outfit)
+    job.worn = {c["id"]: [c.get("outfit", ""), c.get("sleeves", "")] for c in chars}
     if job.kind == "flux":
         return render_flux(job, text, chars, size, shot, light, seed, pose, best, negative)
     if job.kind == "anime":
@@ -1062,7 +1182,7 @@ def files(path: str):
 
 def char_view(c):
     d = CHARS / c["id"]
-    return dict(c, face=url(d / "face.png"), look=url(d / "look.png"), more=[url(p) for p in more_photos(c)])
+    return dict(c, face=url(d / "face.png"), look=url(d / "look.png"), more=[url(p) for p in more_photos(c)], angles=[url(p) for p in angles(c)])
 
 
 def story_view(s):
@@ -1151,13 +1271,31 @@ def suggest_faces(body: dict):
 def make_look(job, c):
     d = CHARS / c["id"]
     job.for_photos()
-    job.step("Drawing the full look")
-    photos = references(c)[0]
+    draw_look(job, c, d / "look.png", "Drawing the full look")
+    remember_sleeves(c)
+    if job.kind == "flux":
+        make_angles(job, c)
+
+
+def remember_sleeves(c):
+    path = CHARS / c["id"] / "info.json"
+    now = read_json(path)
+    if now and (path.parent / "look.png").exists():
+        set_sleeves(now, Image.open(path.parent / "look.png").convert("RGB"))
+        write_json(path, now)
+
+
+def draw_look(job, c, path, message, change=False):
+    job.step(message)
+    photos, old, _ = references(c)
     if job.kind == "flux":
         who = c.get("gender", "man")
-        img = flux.draw(job, f"{FLUX_STYLE} Full body photo from head to shoes of one {who} with exactly the face from image 1: {traits(c)}. Standing straight, "
-                             "facing the camera, arms at the sides, shoes visible, plain light grey background.", (400, 720), random.randrange(2 ** 31), [head_of(photos[0], 320)])
-        img.save(d / "look.png")
+        images, clothes = [head_of(photos[0], 320)], ""
+        if change and old is not None:  # the same body in other clothes
+            images.append(within(old, 288, 528))
+            clothes = f" Same body and height as in image 2, but the clothes are changed completely to: {c['outfit']}."
+        flux.draw(job, f"{FLUX_STYLE} Full body photo from head to shoes of one {who} with exactly the face from image 1: {traits(c)}.{clothes} Standing straight, "
+                       "facing the camera, arms at the sides, shoes visible, plain light grey background.", (400, 720), random.randrange(2 ** 31), images).save(path)
         return
     for n in range(3):
         img = draw(job, f"(full body shot:1.4) of a {person(c)}, standing, facing the camera, (legs and shoes visible:1.3), head to toe, seen from a distance, "
@@ -1166,7 +1304,7 @@ def make_look(job, c):
         if faces.count(img) == 1:
             break
     wardrobe.correct(img, c.get("outfit", ""))
-    img.save(d / "look.png")
+    img.save(path)
 
 
 def own_face(photo, found, main):
@@ -1202,7 +1340,7 @@ def save_character(body: dict):
             kept.add(name)
     if len(kept) + len(fresh) > 4:
         raise HTTPException(400, "Up to 5 photos in total")
-    c.update(id=old["id"] if old else new_id(), created=old["created"] if old else time.time())
+    c.update(id=old["id"] if old else new_id(), created=old["created"] if old else time.time(), sleeves=(old or {}).get("sleeves", ""))
     d = CHARS / c["id"]
     d.mkdir(exist_ok=True)
     if face is not None:
@@ -1217,6 +1355,11 @@ def save_character(body: dict):
         look.save(d / "look.png")
     write_json(d / "info.json", c)
     changed = old is None or face is not None or fresh or any(old.get(k) != c[k] for k in FIELDS if k != "name")
+    if old and changed:  # drawn from the old photos or description
+        for path in angles(c) + list((d / "outfits").glob("*")):
+            path.unlink()
+    if look is not None:
+        add_job(f"Reading the look: {c['name']}", lambda job: remember_sleeves(c), kind="look", character=c["id"])
     if look is None and changed:
         add_job(f"Full look: {c['name']}", lambda job: make_look(job, c), kind="look", character=c["id"])
     return char_view(c)
@@ -1240,7 +1383,7 @@ def delete_character(item: str):
 def options(body):
     return dict(size=body.get("size", "auto"), shot=body.get("shot", "auto"), light=body.get("light", "auto"),
                 likeness=min(max(float(body.get("likeness", 0.8)), 0.3), 1.0), best=bool(body.get("best", True)),
-                negative=str(body.get("negative", "")).strip(" ,")[:1000])
+                negative=str(body.get("negative", "")).strip(" ,")[:1000], outfit=str(body.get("outfit") or "").strip()[:600])
 
 
 @app.post("/api/image")
@@ -1257,7 +1400,7 @@ def make_image(body: dict):
         item = new_id()
         (IMAGES / item).mkdir()
         img.save(IMAGES / item / "image.png")
-        write_json(IMAGES / item / "info.json", dict(id=item, created=time.time(), prompt=text, size=img.size, model=job.model["name"], **report))
+        write_json(IMAGES / item / "info.json", dict(id=item, created=time.time(), prompt=text, size=img.size, model=job.model["name"], worn=job.worn, **report))
         return item
     return add_job("Picture", work, kind="image")
 
@@ -1294,6 +1437,8 @@ def repair(job, path, info, what):
     """Fix only the hands or only the faces of a finished picture."""
     img = Image.open(path).convert("RGB")
     chars = [c for c in (read_json(CHARS / i / "info.json") for i in info.get("order") or []) if c]
+    worn = info.get("worn") or {}
+    chars = [dict(c, outfit=worn[c["id"]][0], sleeves=worn[c["id"]][1]) if c["id"] in worn else c for c in chars]
     refs, seed = [references(c) for c in chars], random.randrange(2 ** 31)
     values = {}
     job.for_photos()
@@ -1379,7 +1524,7 @@ def new_scenes(lines, chars):
     out = []
     for line in lines:
         text, speech = split_speech(line, names)
-        out.append(dict(id=new_id(), text=text or line, speech=speech, caption="", shot="auto"))
+        out.append(dict(id=new_id(), text=text or line, speech=speech, caption="", outfit="", shot="auto"))
     return out
 
 
@@ -1396,10 +1541,10 @@ def queue_scene(story, scene):
     def work(job):
         now = load(STORIES, story["id"])
         mine = next(x for x in now["scenes"] if x["id"] == scene["id"])
-        opts = dict(now["options"], shot=mine.get("shot", "auto"))
+        opts = dict(now["options"], shot=mine.get("shot", "auto"), outfit=mine.get("outfit", ""))
         img, report = render(job, mine["text"], cast(now, mine), **opts)
         img.save(STORIES / story["id"] / f"{scene['id']}.png")
-        update_scene(story["id"], scene["id"], **dict(dict(faces=None), size=img.size, model=job.model["name"], **report))
+        update_scene(story["id"], scene["id"], **dict(dict(faces=None), size=img.size, model=job.model["name"], worn=job.worn, **report))
         return scene["id"]
     return add_job(scene["text"][:60], work, kind="scene", story=story["id"], scene=scene["id"])
 
@@ -1422,7 +1567,7 @@ def make_story(body: dict):
     if not chars:
         raise HTTPException(400, "Choose at least one character")
     s = dict(id=new_id(), created=time.time(), title=str(body.get("title") or "My story").strip()[:100], characters=chars,
-             options={k: v for k, v in options(body).items() if k != "shot"},
+             options={k: v for k, v in options(body).items() if k not in ("shot", "outfit")},
              scenes=new_scenes(lines, chars))
     write_json(STORIES / s["id"] / "info.json", s)
     for scene in s["scenes"]:
@@ -1449,7 +1594,7 @@ def change_scene(item: str, scene: str, body: dict):
     mine = next((x for x in s["scenes"] if x["id"] == scene), None)
     if not mine:
         raise HTTPException(404, "Not found")
-    update_scene(item, scene, **{k: str(body[k]).strip()[:1500] for k in ("text", "speech", "caption", "shot") if k in body})
+    update_scene(item, scene, **{k: str(body[k]).strip()[:1500] for k in ("text", "speech", "caption", "shot", "outfit") if k in body})
     if body.get("redo"):
         return queue_scene(s, dict(mine, text=body.get("text", mine["text"])))
     if body.get("bigger"):

@@ -31,10 +31,10 @@ def finish(wanted=None):
     while True:
         jobs = call("jobs")["jobs"]
         for j in jobs:
-            key = (j["id"], j["message"])
+            key = (j["id"], j["message"], str(j.get("progress", "")).split("/")[0] in ("4", "8", "12"))
             if key not in seen:
                 seen.add(key)
-                print(f"{time.time() - T0:5.0f}s {j['title'].encode('ascii', 'replace').decode()}: {j['message'].encode('ascii', 'replace').decode()}", flush=True)
+                print(f"{time.time() - T0:5.0f}s {j['title'].encode('ascii', 'replace').decode()}: {j['message'].encode('ascii', 'replace').decode()} {j.get('progress', '')}", flush=True)
         if all(j["state"] in ("done", "failed", "cancelled") for j in jobs):
             return next((j["result"] for j in jobs if j["id"] == wanted), None)
         if time.time() - T0 > 570:
@@ -53,6 +53,11 @@ PEOPLE = dict(sara=dict(gender="woman", age="29", height="average", build="avera
 PICTURES = {"pair": ("Omar and Sara stand in a hospital corridor at night, Sara is angry and points at Omar, Omar looks scared", ["Omar", "Sara"], {}),
             "laugh": ("Sara bursts out laughing with her eyes closed in a hospital break room", ["Sara"], dict(shot="close")),
             "best-laugh": ("Sara bursts out laughing with her eyes closed in a hospital break room", ["Sara"], dict(shot="close", best=True)),
+            "side": ("Sara looks out of a window, seen exactly from the side, hospital corridor at night", ["Sara"], {}),
+            "low": ("Omar looks up at the ceiling lights, head tilted back, seen from a low angle in a hospital corridor", ["Omar"], {}),
+            "coat": ("Sara walks in a snowy street at night, laughing", ["Sara"], dict(outfit="Sara: long red winter coat, beige trousers, black boots")),
+            "coat2": ("Sara sits on a wooden bench in a train station and reads a letter, three-quarter view", ["Sara"],
+                      dict(outfit="long red winter coat, beige trousers, black boots")),
             "pose": ("Omar in a quiet park at sunset", ["Omar"], dict(pose="p06.png"))}
 
 try:
@@ -84,6 +89,8 @@ try:
         elif step in ("sara", "omar"):
             files = HERE.parent / "flux" / "story"
             face, look = (base64.b64encode((files / f"{step}_{x}.png").read_bytes()).decode() for x in ("face", "look"))
+            if any(c["name"] == step.title() for c in call("state")["characters"]):
+                continue
             call("characters", dict(name=step.title(), face=face, look=look, **PEOPLE[step]))
         elif step in PICTURES:
             text, names, more = PICTURES[step]
