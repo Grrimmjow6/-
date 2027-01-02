@@ -1049,6 +1049,13 @@ PLACES = {1: ["full width"], 2: ["left", "right"]}
 ROW_NAMES = {1: ["only row"], 2: ["top row", "bottom row"], 3: ["top row", "middle row", "bottom row"]}
 
 
+def place_in(text):
+    """Where a scene happens: 'Sara walks through a dark corridor and waits' -> 'a dark corridor'."""
+    found = re.findall(r"\b(?:in|inside|into|through)\s+((?:an?|the)\s+.+?)(?=\s+(?:and|with|while|at|in|as)\b|[,.;]|$)", text, re.I)
+    found = [x for x in found if not re.search(r"\b(?:light|lights|rain|snow|dark|air|sun|hands?|arms?|eyes|mirror|middle|background|distance|morning|evening|coat|dress|suit)$", x, re.I)]
+    return found[-1] if found else ""
+
+
 def page_prompt(rows, people, shown, light, negative):
     """rows: [[(text, speech, shot), ...], ...]. Characters keep their names here: each is tied to a reference image."""
     total = sum(map(len, rows))
@@ -1059,7 +1066,7 @@ def page_prompt(rows, people, shown, light, negative):
     for i, c in enumerate(people):
         parts.append(f"{c['name']} is the {c.get('gender', 'man')} from reference image {i + 1}, with exactly the same face, face shape, nose, eyes and skin"
                      f"{' and exactly the same clothes and sleeve length' if shown[i] else ''}: {traits(c)}.")
-    n = 0
+    n, where = 0, ""
     for name, row in zip(names, rows):
         for place, (text, speech, shot) in zip(PLACES[len(row)], row):
             n += 1
@@ -1068,15 +1075,19 @@ def page_prompt(rows, people, shown, light, negative):
                 line += f", {SHOTS[shot]}"
             speakers = [c["name"] for c in people if re.search(rf"^{re.escape(c['name'])}:", speech, re.I | re.M)]
             if speakers:
-                line += f", {speakers[0]} is talking"
+                line += f", {speakers[0]} is talking with an open mouth"
+            here = place_in(text)
+            if not here and where:  # close-ups rarely name a place, and would get the empty background of the reference images
+                line += f". Behind, out of focus: {where}"
+            where = here or where
             parts.append(line + ".")
-    parts.append("Every face is large, sharp and clearly visible, with a strong natural expression that fits the moment. Correct hands with five fingers. "
+    parts.append("Every face is large, sharp and clearly visible, with a strong, expressive, emotional look like an actor in a dramatic film scene. Correct hands with five fingers. "
                  "Candid, nobody looks at the camera. Natural skin texture, sharp focus.")
     if LIGHTS.get(light):
         parts.append(f"{LIGHTS[light].capitalize()}.")
     if negative:
         parts.append(f"The photos contain none of these: {negative}.")
-    parts.append("Pure photographs without any writing. The reference images only show what the people look like, do not copy their layout, pose or plain grey background.")
+    parts.append("Pure photographs without any writing. The reference images only show what the people look like, do not copy their layout, pose, calm look or plain grey background. Every photo shows a real furnished place behind the people.")
     return " ".join(parts)
 
 
@@ -1745,7 +1756,7 @@ def queue_page(story, page):
         wanted = [[(x["text"], x.get("speech", ""), x.get("shot", "auto")) for x in row] for row in rows]
         for _ in range(2):
             seed = random.randrange(2 ** 31)
-            img, boxes = draw_page(job, wanted, people, opts.get("light", "auto"), opts.get("negative", ""), seed, 16 if opts.get("best") else 12)
+            img, boxes = draw_page(job, wanted, people, opts.get("light", "auto"), opts.get("negative", ""), seed, 12)
             if boxes:
                 break
         if not boxes:  # the model did not follow the layout twice: draw these scenes one by one
