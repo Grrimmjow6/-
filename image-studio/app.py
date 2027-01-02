@@ -253,7 +253,7 @@ class Flux:
         args = [x for k, f in self.files.items() for x in (k, str(FLUX / "models" / f))]
         prompt += " Any people are clothed."  # stands in for the base negative prompt, which this model does not read
         args += ["-p", prompt, "--cfg-scale", "1.0", "--sampling-method", "euler", "--steps", str(steps), "-W", str(size[0]), "-H", str(size[1]),
-                 "--seed", str(seed), "--offload-to-cpu", "--diffusion-fa", "--vae-tiling", "-o", str(work / "out.png")]
+                 "--seed", str(seed), "--offload-to-cpu", "--mmap", "--diffusion-fa", "--vae-tiling", "-o", str(work / "out.png")]
         for n, img in enumerate(refs):
             img.save(work / f"ref{n}.png")
             args += ["-r", str(work / f"ref{n}.png")]
@@ -684,7 +684,10 @@ def dressed(job, chars, text, outfit):
     """The characters as they are dressed in this scene. A new outfit is drawn once and then reused, so it also stays the same."""
     out = []
     for c in chars:
-        clothes = wanted_outfit(c, text, outfit, [x["name"] for x in chars if x is not c])
+        if "sleeves" not in c:  # saved by an older version
+            remember_sleeves(c)
+            c = dict(c, sleeves=read_json(CHARS / c["id"] / "info.json", {}).get("sleeves", ""))
+        clothes = wanted_outfit(c, text, outfit, [x["name"] for x in chars if x["id"] != c["id"]])
         clothes = re.sub(r"^(?:an?|the|his|her)\s+", "", clothes, flags=re.I)
         if not clothes or clothes.lower() == c.get("outfit", "").lower():
             out.append(c)
@@ -796,7 +799,8 @@ def head_of(img, side):
     return img.crop([int(v) for v in box]).resize((side, side), Image.LANCZOS)
 
 
-ANGLES = {"angle-1": "turned 45 degrees to the side, three-quarter view, both eyes visible", "angle-2": "seen exactly from the side, full profile view, one eye visible"}
+ANGLES = {"angle-1": "turned 45 degrees to the side, three-quarter view, both eyes visible", "angle-2": "strict side profile, the camera stands at 90 degrees to the face, the nose points to the left edge of the picture, "
+                     "only one eye, one eyebrow and one cheek are visible, like a profile on a coin"}
 
 
 def make_angles(job, c):
