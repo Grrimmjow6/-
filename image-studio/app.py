@@ -273,7 +273,12 @@ class Flux:
         img.save(work / "small.png")
         self.run(job, ["-M", "upscale", "-i", str(work / "small.png"), "--upscale-model", str(WEBUI / "models" / "ESRGAN" / f"{UPSCALER}.pth"),
                        "-o", str(work / "big.png")])
-        return Image.open(work / "big.png").convert("RGB").resize((img.width * 2, img.height * 2), Image.LANCZOS)
+        size = img.width * 2, img.height * 2
+        sharp = Image.open(work / "big.png").convert("RGB").resize(size, Image.LANCZOS)
+        # The upscaler alone makes skin look painted: keep half of the original and add fine film grain.
+        out = np.asarray(Image.blend(img.resize(size, Image.LANCZOS), sharp, 0.5), dtype=np.float32)
+        grain = np.random.default_rng(0).normal(0, 3, out.shape[:2])[..., None]
+        return Image.fromarray(np.clip(out + grain, 0, 255).astype(np.uint8))
 
 
 flux = Flux()
@@ -860,7 +865,8 @@ def flux_cast(chars, refs):
         images.append(sheet(c, photos, look, len(chars) == 1))
         place = f"The {who} in the picture" if len(chars) == 1 else f"The {who} on the {'left' if i == 0 else 'right'} side of the picture"
         lines.append(f"{place} is the person from reference image {i + 1}, with exactly the same face{' and exactly the same clothes and sleeve length' if look is not None else ''}: {traits(c)}.")
-    return images, " ".join(lines) + " The reference images only show what people look like, do not copy their layout, pose or background."
+    return images, " ".join(lines) + " The reference images only show what people look like, do not copy their layout, pose or plain grey background. "
+                                     "Show the real place of the scene behind the people, with its objects and light."
 
 
 def flux_scene(text, chars):
