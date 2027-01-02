@@ -527,7 +527,7 @@ class Wardrobe:
         maps = self.maps(part)
         color = cv2.cvtColor(np.asarray(part, dtype=np.float32) / 255, cv2.COLOR_RGB2LAB)
         shades = {n: lab([[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in hexes]) for n, hexes in COLORS.items()}
-        seen = changed = 0
+        seen = changed = left = 0
         for name, labels in wanted:
             alpha = maps[list(labels)].sum(0)
             sure = alpha > 0.7
@@ -537,6 +537,9 @@ class Wardrobe:
             middle = np.median(color[sure], axis=0)
             far = {n: np.linalg.norm(x - middle, axis=1) for n, x in shades.items()}
             if min(far, key=lambda n: far[n].min()) == name or far[name].min() < 14:
+                continue
+            if ((alpha > 0.2) & (alpha <= 0.7)).sum() > 0.2 * sure.sum():
+                left += 1  # unclear where the garment ends: a recolour would leave stains
                 continue
             goal = shades[name][int(far[name].argmin())]
             contrast = 0.75 if goal[0] < 30 else 1.0
@@ -549,7 +552,7 @@ class Wardrobe:
         if changed:
             out = np.clip(cv2.cvtColor(color.astype(np.float32), cv2.COLOR_LAB2RGB) * 255, 0, 255).astype(np.uint8)
             img.paste(Image.fromarray(out), box[:2])
-        return 1.0 if seen else None
+        return (seen - left) / seen if seen else None
 
 
 wardrobe = Wardrobe()

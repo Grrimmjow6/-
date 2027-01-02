@@ -178,9 +178,9 @@ function tab(t){for(const x of ['story','characters','image'])$('tab-'+x).hidden
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
 
 const grade=m=>!m?'':`<span class="tag${Math.min(...m)<.45?' warn':''}">Likeness: ${Math.min(...m)>=.6?'strong':Math.min(...m)>=.45?'good':'weak, try Redo'}</span>`;
-const checks=x=>{const t=[x.model?`<span class="tag">${esc(x.model)}</span>`:'',grade(x.match)];if(x.order?.length){if(x.clothes!=null)t.push('<span class="tag">Clothes colours checked</span>');if(x.hands)t.push(`<span class="tag">Hands corrected: ${x.hands}</span>`)}return t.join(' ')};
+const checks=x=>{const t=[x.model?`<span class="tag">${esc(x.model)}</span>`:'',grade(x.match)];if(x.order?.length){if(x.clothes!=null)t.push(x.clothes<1?'<span class="tag warn">Clothes colour may be wrong, try Redo</span>':'<span class="tag">Clothes colours checked</span>');if(x.hands)t.push(`<span class="tag">Hands corrected: ${x.hands}</span>`)}return t.join(' ')};
 const fixes='<button data-fix="hands">Fix hands</button><button data-fix="face">Fix face</button>',fixHelp='<span class="ar">Fix hands: يصلح الأصابع بس. Fix face: يرجّع ملامح الشخصية بس. الباقي ما يتغير.</span>';
-const KINDS={flux:'الأدق للواقعي: وجوه ولبس ثابتة، وشخصيتين بدون خلط. بطيء، من 3 إلى 15 دقيقة للصورة حسب عدد الأشخاص.',photo:'واقعي أسرع وأقدم. الوجه قوي، بس الأيدي والألوان ولوحات الشخصين أضعف من FLUX.3.',anime:'للأنمي والرسم. ياخذ اللبس والشكل العام من الشخصية، وما ينسخ ملامح الوجه. الشخصيات نفسها تنرسم دايم بمودل واقعي.'};
+const KINDS={flux:'الأدق للواقعي: وجوه ولبس ثابتة، وشخصيتين بدون خلط. بطيء، حوالي 4 إلى 6 دقايق لشخص، و8 إلى 15 لشخصين.',photo:'واقعي أقدم. الوجه مقبول، بس ألوان اللبس والزوايا ولوحات الشخصين أضعف من FLUX.3. يصير أسرع منه فقط لو طفيت Best quality.',anime:'للأنمي والرسم. ياخذ اللبس والشكل العام من الشخصية، وما ينسخ ملامح الوجه. الشخصيات نفسها تنرسم دايم بمودل واقعي.'};
 function models(){const m=S.models||[];if(document.activeElement!=$('model'))$('model').innerHTML=m.map(x=>`<option value="${esc(x.id)}"${x.id==S.model?' selected':''}>${esc(x.name)}</option>`).join('');
   $('modelHelp').textContent=(KINDS[m.find(x=>x.id==S.model)?.kind]||'')+' اختيارك ينطبق على كل شي ترسمه بعدها.'}
 $('model').onchange=async e=>{S.model=e.target.value;await api('model',{id:S.model});models()};
