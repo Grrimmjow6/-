@@ -865,8 +865,7 @@ def flux_cast(chars, refs):
         images.append(sheet(c, photos, look, len(chars) == 1))
         place = f"The {who} in the picture" if len(chars) == 1 else f"The {who} on the {'left' if i == 0 else 'right'} side of the picture"
         lines.append(f"{place} is the person from reference image {i + 1}, with exactly the same face{' and exactly the same clothes and sleeve length' if look is not None else ''}: {traits(c)}.")
-    return images, " ".join(lines) + " The reference images only show what people look like, do not copy their layout, pose or plain grey background. "
-                                     "Show the real place of the scene behind the people, with its objects and light."
+    return images, " ".join(lines) + " The reference images only show what people look like, do not copy their layout, pose or plain grey background. Show the real place of the scene behind the people, with its objects and light."
 
 
 def flux_scene(text, chars):
