@@ -18,3 +18,10 @@ Only one engine runs at a time. Forge starts when a picture needs it.
   `reference-and-infinite` Forge extension (used by Bigger).
 - There is no password: anyone on the same network can open the page. Use it on your own network only, do not forward the port.
 - Use photos of yourself or of people who agreed.
+
+## Faces from every angle, and clothes
+
+- The first FLUX picture of a character also draws the face from two more angles and saves them (a few extra minutes, once). Uploading your own photos from the side works better.
+- Clothes stay as in the character's look, sleeve length included.
+- To change them, write `Sara: long red coat` in **Outfit**, or `Sara wears a long red coat` in the scene. The new outfit is saved and reused when the same words are used again.
+- Anime models copy clothes and colours, not facial features.
