@@ -92,8 +92,10 @@ try:
             if any(c["name"] == step.title() for c in call("state")["characters"]):
                 continue
             call("characters", dict(name=step.title(), face=face, look=look, **PEOPLE[step]))
-        elif step in PICTURES:
-            text, names, more = PICTURES[step]
+        elif step in PICTURES or step[5:] in PICTURES:  # "best-side" draws "side" with all checks and repairs
+            text, names, more = PICTURES.get(step) or PICTURES[step[5:]]
+            if step not in PICTURES:
+                more = dict(more, best=True)
             if more.get("pose"):
                 more = dict(more, pose=base64.b64encode((HERE.parent / "flux" / "story" / more["pose"]).read_bytes()).decode())
             call("image", dict(dict(best=False), prompt=text, characters=ids(*names), **more))

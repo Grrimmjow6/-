@@ -466,7 +466,7 @@ OTHER_NAMES = {"gray": "grey", "navy": "navy blue", "dark blue": "navy blue", "c
                "tan": "beige", "khaki": "beige", "sky blue": "light blue", "violet": "purple", "dark green": "green"}
 GARMENTS = [  # words -> labels of the clothes model
     (r"scarf|shawl|keffiyeh|shemagh|hijab", (17,)), (r"hat|cap|beanie|turban", (1,)), (r"shoes?|boots?|sneakers?|sandals?|heels", (9, 10)),
-    (r"trousers|jeans|pants|shorts|leggings", (6,)), (r"skirt", (5,)), (r"suit", (4, 6)), (r"dress|thobe|abaya|robe|gown", (4, 7)),
+    (r"trousers|jeans|pants|shorts|leggings", (6,)), (r"skirt", (5,)), (r"suit|scrubs|uniform|tracksuit", (4, 6)), (r"dress|thobe|abaya|robe|gown", (4, 7)),
     (r"coat|jacket|blazer|hoodie|sweater|jumper|cardigan|shirt|t-shirt|tshirt|blouse|top|vest|polo|turtleneck", (4,))]
 
 
@@ -587,12 +587,21 @@ def soft_mask(box, whole, ellipse, blur=0.12):
     return mask.filter(ImageFilter.GaussianBlur(edge / 2))
 
 
+def same_light(new, old):
+    """Give a redrawn piece the average colour and contrast of what it replaces."""
+    import cv2
+    a, b = (cv2.cvtColor(np.asarray(x, dtype=np.float32) / 255, cv2.COLOR_RGB2LAB) for x in (new, old))
+    a = (a - a.mean((0, 1))) * np.clip(b.std((0, 1)) / (a.std((0, 1)) + 1e-3), 0.8, 1.2) + b.mean((0, 1))
+    return Image.fromarray((np.clip(cv2.cvtColor(a.astype(np.float32), cv2.COLOR_LAB2RGB), 0, 1) * 255).astype(np.uint8))
+
+
 def redraw(job, img, box, size, prompt, units, seed, denoise, ellipse, avoid="", refs=()):
     """Draw one region again at the model's native size and blend it back."""
     box = [int(round(v)) for v in box]
     part = img.crop(box)
     if job.kind == "flux":
         new = flux.draw(job, prompt, size, seed, refs, part, denoise)
+        new = same_light(new, part.resize(new.size, Image.LANCZOS))
     else:
         new = draw(job, prompt, size, seed, units, part, denoise, avoid=avoid)
     img.paste(new.resize(part.size, Image.LANCZOS), box[:2], soft_mask(box, img.size, ellipse))
@@ -876,7 +885,7 @@ def fix_faces_flux(job, img, chars, refs, seed, scene="", only_weak=False):
     """Draw faces again from the character's photos, one at a time, and keep a new face only when it is closer to the character."""
     before = likeness_of(img, refs)
     for i, (c, ref, (box, _)) in enumerate(zip(chars, refs, faces.find(img))):
-        if only_weak and before and before[i] >= 0.5:
+        if only_weak and before and before[i] >= 0.45:
             continue
         x1, y1, x2, y2 = box
         side = max(x2 - x1, y2 - y1) * 2.4
@@ -886,7 +895,7 @@ def fix_faces_flux(job, img, chars, refs, seed, scene="", only_weak=False):
         new = img.copy()
         who = c.get("gender", "man")
         redraw(job, new, area, (size, size), f"{FLUX_STYLE} {scene} Close-up of the {who}, with exactly the face that image 1 shows from several angles: {traits(c)}. "
-               "Keep the head direction, the expression, the clothes, the background and the light.", (), seed + 20 + i, 0.6, True,
+               "Keep the same strong expression, the head direction, the clothes, the background and the light.", (), seed + 20 + i, 0.6, True,
                refs=[face_strip(c, ref[0])])
         after = likeness_of(new, refs)
         if after and (not before or after[i] > before[i]):
@@ -940,7 +949,7 @@ def render_flux(job, text, chars, size, shot, light, seed, pose, best, negative)
             chars, refs = chars[::-1], refs[::-1]
     report = dict(seed=seed, note=note, match=likeness_of(img, refs) if chars else None, hands=None, clothes=None, order=[c["id"] for c in chars])
     if best:
-        if report["match"] and min(report["match"]) < 0.5:
+        if report["match"] and min(report["match"]) < 0.45:
             report["match"] = fix_faces_flux(job, img, chars, refs, seed, scene, only_weak=True)
         job.step("Adding detail")
         img = flux.double(job, img)
@@ -1016,6 +1025,8 @@ def render(job, text, chars, size="auto", shot="auto", light="auto", seed=None, 
     seed += n * 1000
     report = dict(seed=seed, note=note, match=None, hands=None, clothes=None, order=[c["id"] for c in chars])
     if not best:
+        if len(chars) == 1:
+            report["clothes"] = wardrobe.correct(img, chars[0].get("outfit", ""))
         report.update(match=likeness_of(img, refs), faces=face_places(img, chars)) if chars else None
         return img, report
     job.step("Adding detail")
@@ -1455,7 +1466,7 @@ def repair(job, path, info, what):
         if not chars:
             raise RuntimeError("This picture has no saved character")
         if job.kind == "flux":
-            fix_faces_flux(job, img, chars, refs, seed)
+            fix_faces_flux(job, img, chars, refs, seed, flux_scene(info.get("text") or info.get("prompt") or "", chars))
         else:
             forge.use(job, job.checkpoint)
             fix_faces(job, img, chars, refs, seed, 0.9)
