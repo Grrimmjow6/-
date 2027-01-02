@@ -1,4 +1,6 @@
-"""Real run on this PC with invented people. usage: python selfcheck.py <step> ...   steps: sam lina looks solo cafe park kitchen"""
+"""Real run on this PC with invented people. usage: python selfcheck.py <step> ...   steps: sam lina looks solo cafe park kitchen
+flux | photo | anime pick the model; sara omar add the people of the test story; pair laugh pose draw without repairs, best-laugh with them;
+fixface bigger work on the newest picture"""
 import base64
 import json
 import os
@@ -45,6 +47,13 @@ def ids(*names):
 
 
 DUO = dict(cafe="Sam and Lina talk in a cozy cafe", park="Sam and Lina walk in a park in autumn", kitchen="Lina and Sam argue in a kitchen")
+PEOPLE = dict(sara=dict(gender="woman", age="29", height="average", build="average", hair="hair covered by a pink hijab", outfit="black medical scrubs, white shoes"),
+              omar=dict(gender="man", age="33", height="average", build="average", hair="blue surgical cap", facial_hair="short black beard", outfit="blue medical scrubs, white shoes",
+                        extra="round thin metal glasses"))
+PICTURES = {"pair": ("Omar and Sara stand in a hospital corridor at night, Sara is angry and points at Omar, Omar looks scared", ["Omar", "Sara"], {}),
+            "laugh": ("Sara bursts out laughing with her eyes closed in a hospital break room", ["Sara"], dict(shot="close")),
+            "best-laugh": ("Sara bursts out laughing with her eyes closed in a hospital break room", ["Sara"], dict(shot="close", best=True)),
+            "pose": ("Omar in a quiet park at sunset", ["Omar"], dict(pose="p06.png"))}
 
 try:
     while True:
@@ -70,10 +79,27 @@ try:
                 call(f"characters/{c}/look", {})
         elif step == "solo":
             call("stories", dict(title="Solo", characters=ids("Sam"), text="Sam drinks from a coffee cup in an old cafe\nSam runs down a rainy street at night, full body"))
+        elif step in ("flux", "photo", "anime"):
+            call("model", dict(id=next(m["id"] for m in call("state")["models"] if m["kind"] == step)))
+        elif step in ("sara", "omar"):
+            files = HERE.parent / "flux" / "story"
+            face, look = (base64.b64encode((files / f"{step}_{x}.png").read_bytes()).decode() for x in ("face", "look"))
+            call("characters", dict(name=step.title(), face=face, look=look, **PEOPLE[step]))
+        elif step in PICTURES:
+            text, names, more = PICTURES[step]
+            if more.get("pose"):
+                more = dict(more, pose=base64.b64encode((HERE.parent / "flux" / "story" / more["pose"]).read_bytes()).decode())
+            call("image", dict(dict(best=False), prompt=text, characters=ids(*names), **more))
+        elif step == "fixface":
+            call(f"images/{call('state')['images'][0]['id']}/fix", dict(what="face"))
+        elif step == "bigger":
+            call(f"images/{call('state')['images'][0]['id']}/bigger", {})
         elif step in DUO:
             call("stories", dict(title=step, characters=ids("Sam", "Lina"), text=DUO[step]))
         finish()
-    for s in call("state")["stories"]:
+    for x in call("state")["images"][:4]:
+        print(x["id"], x.get("model"), x["size"], "likeness", x.get("match"), x.get("note"), x["prompt"][:50])
+    for s in call("state")["stories"][:3]:
         print(s["title"], [(x["text"], x.get("match"), "clothes", x.get("clothes"), "hands", x.get("hands"), x.get("note"), x["id"]) for x in s["scenes"]], s["id"])
 finally:
     subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"], capture_output=True)

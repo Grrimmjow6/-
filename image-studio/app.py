@@ -1,4 +1,4 @@
-"""Story Studio: a small phone-friendly page on top of a local Stable Diffusion Forge.
+"""Story Studio: a small phone-friendly page on top of two local image engines: FLUX.3 Klein and Stable Diffusion Forge.
 
 Keeps characters (face + full look) and draws realistic story scenes with them.
 Console output stays ASCII: a Windows console may not be able to print Arabic.
@@ -37,13 +37,17 @@ PORT = int(os.environ.get("STUDIO_PORT", 7870))
 FORGE_PORT = int(os.environ.get("STUDIO_FORGE_PORT", 7861))
 FORGE = f"http://127.0.0.1:{FORGE_PORT}"
 CHECKPOINT = "RealisticVision51.safetensors"
+FLUX = Path(os.environ.get("STUDIO_FLUX_DIR", HERE.parent / "flux"))
 UPSCALER = "RealESRGAN_x4plus"
 NEGATIVE = ("nsfw, nude, cartoon, anime, 3d render, painting, drawing, lowres, worst quality, blurry, deformed, "
             "bad anatomy, bad hands, extra fingers, fused fingers, missing fingers, extra limbs, extra arms, text, watermark, "
             "collage, split screen, diptych, picture frame, border")
+NEGATIVE_ANIME = ("nsfw, nude, photo, realistic, 3d render, lowres, worst quality, low quality, blurry, deformed, bad anatomy, bad hands, "
+                  "extra fingers, missing fingers, extra limbs, extra arms, text, watermark, signature")
 FACEID_LORA = "<lora:ip-adapter-faceid-plusv2_sd15_lora:0.6>"
 
 SIZES = {"portrait": (512, 768), "landscape": (768, 512), "square": (640, 640)}
+FLUX_SIZES = {"portrait": (576, 848), "landscape": (864, 608), "square": (704, 704), "panel": (608, 672)}  # panel: half a comic page wide
 SHOTS = {
     "auto": "", "close": "close-up portrait, head and shoulders", "medium": "medium shot, waist up",
     "full": "full body shot, head to toe", "wide": "wide establishing shot, full body, environment visible",
@@ -116,45 +120,66 @@ def url(path):
 # ---------------------------------------------------------------- Forge
 
 class Forge:
-    ready = False
-    error = ""
+    """Stable Diffusion. Started only when a picture needs it: this PC has no room for both engines at once."""
     process = None
+    ready = False
+    loaded = None
 
-    def start(self):
-        if os.environ.get("STUDIO_NO_FORGE") != "1":
-            settings = read_json(WEBUI / "config.json", {})
-            settings.update(sd_model_checkpoint=CHECKPOINT, CLIP_stop_at_last_layers=1, control_net_unit_count=3)
-            settings.pop("sd_checkpoint_hash", None)
-            mine = DATA / "forge-config.json"  # the normal Forge page keeps its own settings
-            write_json(mine, settings)
-            env = dict(os.environ, SKIP_VENV="1", PYTHONIOENCODING="utf-8", TRANSFORMERS_CACHE=str(ROOT / "system" / "transformers-cache"))
-            env["PATH"] = os.pathsep.join([str(ROOT / "system" / "git" / "bin"), str(ROOT / "system" / "python"),
-                                           str(ROOT / "system" / "python" / "Scripts"), env["PATH"]])
-            self.log = open(DATA / "forge.log", "w", encoding="utf-8")
+    def start(self, checkpoint):
+        if os.environ.get("STUDIO_NO_FORGE") == "1":
+            return
+        settings = read_json(WEBUI / "config.json", {})
+        settings.update(sd_model_checkpoint=checkpoint, CLIP_stop_at_last_layers=1, control_net_unit_count=3)
+        settings.pop("sd_checkpoint_hash", None)
+        mine = DATA / "forge-config.json"  # the normal Forge page keeps its own settings
+        write_json(mine, settings)
+        env = dict(os.environ, SKIP_VENV="1", PYTHONIOENCODING="utf-8", TRANSFORMERS_CACHE=str(ROOT / "system" / "transformers-cache"))
+        env["PATH"] = os.pathsep.join([str(ROOT / "system" / "git" / "bin"), str(ROOT / "system" / "python"),
+                                       str(ROOT / "system" / "python" / "Scripts"), env["PATH"]])
+        with open(DATA / "forge.log", "w", encoding="utf-8") as log:
             self.process = subprocess.Popen(
                 [sys.executable, "launch.py", "--api", "--port", str(FORGE_PORT), "--ui-settings-file", str(mine)],
-                cwd=WEBUI, env=env, stdout=self.log, stderr=subprocess.STDOUT)
-            atexit.register(self.stop)
-        threading.Thread(target=self.wait, daemon=True).start()
+                cwd=WEBUI, env=env, stdout=log, stderr=subprocess.STDOUT)
 
     def stop(self):
+        self.ready, self.loaded = False, None
         if self.process and self.process.poll() is None:
             subprocess.run(["taskkill", "/PID", str(self.process.pid), "/T", "/F"], capture_output=True)
+            self.process.wait(30)
+        self.process = None
 
-    def wait(self):
+    def use(self, job, checkpoint):
+        """Make sure Forge runs with this model."""
+        if self.process and self.process.poll() is not None:  # it crashed earlier
+            self.stop()
+        if self.ready and self.loaded == checkpoint:
+            return
+        flux.stop()
+        if self.ready:
+            job.step("Changing the model")
+            self.call("/sdapi/v1/options", {"sd_model_checkpoint": checkpoint})
+            self.loaded = checkpoint
+            return
+        before, started = job.message, time.time()
+        job.step("Starting Stable Diffusion, 1 to 2 minutes")
+        if not self.process:
+            self.start(checkpoint)
         while True:
+            job.check()
             if self.process and self.process.poll() is not None:
-                self.error = "The image engine stopped. Close the window and start Story Studio again."
-                print(self.error, "Details:", DATA / "forge.log")
-                return
+                self.stop()
+                raise RuntimeError("Stable Diffusion did not start. Details are in studio-data/forge.log")
+            if time.time() - started > 900:
+                self.stop()
+                raise RuntimeError("Stable Diffusion took too long to start")
             try:
                 self.call("/sdapi/v1/scripts", timeout=5)
                 time.sleep(float(os.environ.get("STUDIO_SETTLE", 10)))  # routes open slightly before their defaults exist
-                self.ready = True
-                print("Ready.")
-                return
+                break
             except (OSError, RuntimeError, ValueError):  # it answers 404 for a moment while starting
                 time.sleep(2)
+        self.ready, self.loaded = True, checkpoint
+        job.step(before)
 
     def call(self, path, body=None, timeout=1800):
         data = json.dumps(body).encode() if body is not None else None
@@ -168,6 +193,107 @@ class Forge:
 
 
 forge = Forge()
+atexit.register(forge.stop)
+
+
+# ---------------------------------------------------------------- FLUX.3
+
+class Flux:
+    """FLUX.3 Image Klein through stable-diffusion.cpp. One program run per picture."""
+    files = {"--diffusion-model": "flux3-klein-Q4_K.gguf", "--vae": "flux2-vae-small.safetensors", "--llm": "qwen3vl-4b-Q4_K_M.gguf"}
+    program = [str(FLUX / "bin" / "sd-cli.exe")]
+    process = None
+
+    def installed(self):
+        return Path(self.program[-1]).exists() and all((FLUX / "models" / f).exists() for f in self.files.values())
+
+    def stop(self):
+        if self.process and self.process.poll() is None:
+            self.process.kill()
+
+    def run(self, job, args, steps=0):
+        """Run the program, showing its step counter, until it ends or the user presses Stop."""
+        forge.stop()
+        job.check()
+        self.process = p = subprocess.Popen(self.program + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        text = []
+
+        def read():
+            tail, drawing = "", False
+            while True:
+                part = p.stdout.read1(4096)
+                if not part:
+                    return
+                tail = (tail + part.decode("utf-8", "replace"))[-6000:]
+                text[:] = [tail]
+                drawing = drawing or "sampling started" in tail  # other counters run before that, for loading and reading pictures
+                at = re.findall(rf"(\d+)/{steps} -", tail) if steps and drawing else None
+                if at:
+                    job.progress = f"{at[-1]}/{steps}"
+
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        try:
+            while p.poll() is None:
+                job.check()
+                time.sleep(0.3)
+        finally:
+            self.stop()
+            reader.join(5)
+            job.progress = ""
+        if p.returncode:
+            (DATA / "flux.log").write_text("".join(text), "utf-8")
+            raise RuntimeError("FLUX stopped with an error. Details are in studio-data/flux.log")
+
+    def draw(self, job, prompt, size, seed, refs=(), init=None, strength=0.6, steps=16):
+        work = DATA / "work"
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
+        args = [x for k, f in self.files.items() for x in (k, str(FLUX / "models" / f))]
+        prompt += " Any people are clothed."  # stands in for the base negative prompt, which this model does not read
+        args += ["-p", prompt, "--cfg-scale", "1.0", "--sampling-method", "euler", "--steps", str(steps), "-W", str(size[0]), "-H", str(size[1]),
+                 "--seed", str(seed), "--offload-to-cpu", "--diffusion-fa", "--vae-tiling", "-o", str(work / "out.png")]
+        for n, img in enumerate(refs):
+            img.save(work / f"ref{n}.png")
+            args += ["-r", str(work / f"ref{n}.png")]
+        if init is None:
+            args += ["--cache-mode", "easycache"]
+        else:
+            init.resize(size, Image.LANCZOS).save(work / "init.png")
+            args += ["-i", str(work / "init.png"), "--strength", str(strength)]
+            steps = round(steps * strength)
+        self.run(job, args, steps)
+        return Image.open(work / "out.png").convert("RGB")
+
+    def double(self, job, img):
+        """Twice the size with the same upscaler Forge uses, without starting Forge."""
+        work = DATA / "work"
+        work.mkdir(parents=True, exist_ok=True)
+        img.save(work / "small.png")
+        self.run(job, ["-M", "upscale", "-i", str(work / "small.png"), "--upscale-model", str(WEBUI / "models" / "ESRGAN" / f"{UPSCALER}.pth"),
+                       "-o", str(work / "big.png")])
+        return Image.open(work / "big.png").convert("RGB").resize((img.width * 2, img.height * 2), Image.LANCZOS)
+
+
+flux = Flux()
+atexit.register(flux.stop)
+
+
+# ---------------------------------------------------------------- the model the user picked
+
+def all_models():
+    out = [dict(id="flux3", name="FLUX.3 Klein", kind="flux")] if flux.installed() else []
+    for f in sorted((WEBUI / "models" / "Stable-diffusion").glob("*.safetensors"), key=lambda f: (f.name != CHECKPOINT, f.name.lower())):
+        out.append(dict(id=f.name, name=f.stem, kind="anime" if re.search(r"anim|anything|2d|toon|manga", f.stem, re.I) else "photo"))
+    return out
+
+
+def current_model():
+    found = all_models()
+    if not found:
+        raise HTTPException(400, "No model is installed")
+    wanted = read_json(DATA / "settings.json", {}).get("model")
+    return next((m for m in found if m["id"] == wanted), found[0])
 
 
 def unit(module, model, image, weight, end=1.0, start=0.0):
@@ -205,7 +331,8 @@ def pose_unit(image):
 
 def draw(job, prompt, size, seed, units=(), init=None, denoise=0.45, steps=30, avoid=""):
     job.check()
-    body = dict(prompt=prompt, negative_prompt=NEGATIVE + avoid + getattr(job, "negative", ""), steps=steps, sampler_name="DPM++ 2M", scheduler="Karras", cfg_scale=5,
+    forge.use(job, job.checkpoint)
+    body = dict(prompt=prompt, negative_prompt=(NEGATIVE_ANIME if job.kind == "anime" else NEGATIVE) + avoid + getattr(job, "negative", ""), steps=steps, sampler_name="DPM++ 2M", scheduler="Karras", cfg_scale=5,
                 width=size[0], height=size[1], seed=seed, save_images=False)
     if units:
         body["alwayson_scripts"] = {"ControlNet": {"args": list(units)}}
@@ -216,8 +343,8 @@ def draw(job, prompt, size, seed, units=(), init=None, denoise=0.45, steps=30, a
     return Image.open(io.BytesIO(base64.b64decode(result["images"][0]))).convert("RGB")
 
 
-def enlarge(img, scale=2):
-    result = forge.call("/sdapi/v1/extra-single-image", dict(image=encode(img), resize_mode=0, upscaling_resize=scale, upscaler_1=UPSCALER))
+def enlarge(img, scale=2, upscaler=UPSCALER):
+    result = forge.call("/sdapi/v1/extra-single-image", dict(image=encode(img), resize_mode=0, upscaling_resize=scale, upscaler_1=upscaler))
     return Image.open(io.BytesIO(base64.b64decode(result["image"]))).convert("RGB")
 
 
@@ -450,12 +577,15 @@ def soft_mask(box, whole, ellipse, blur=0.12):
     return mask.filter(ImageFilter.GaussianBlur(edge / 2))
 
 
-def redraw(job, img, box, size, prompt, units, seed, denoise, ellipse, avoid=""):
+def redraw(job, img, box, size, prompt, units, seed, denoise, ellipse, avoid="", refs=()):
     """Draw one region again at the model's native size and blend it back."""
     box = [int(round(v)) for v in box]
     part = img.crop(box)
-    new = draw(job, prompt, size, seed, units, part, denoise, avoid=avoid).resize(part.size, Image.LANCZOS)
-    img.paste(new, box[:2], soft_mask(box, img.size, ellipse))
+    if job.kind == "flux":
+        new = flux.draw(job, prompt, size, seed, refs, part, denoise)
+    else:
+        new = draw(job, prompt, size, seed, units, part, denoise, avoid=avoid)
+    img.paste(new.resize(part.size, Image.LANCZOS), box[:2], soft_mask(box, img.size, ellipse))
 
 
 def fit_box(cx, cy, w, h, img):
@@ -544,6 +674,8 @@ def fix_hands(job, img, seed):
     boxes = sorted(((int(x), int(y), int(w), int(h)) for x, y, w, h, area in stats[1:] if area > 1200), key=lambda b: -b[2] * b[3])[:4]
     heads = [f[0] for f in faces.find(img)]
     done = 0
+    if boxes and job.kind != "flux":
+        forge.use(job, job.checkpoint)
     for x, y, w, h in boxes:
         if any(x < f[2] and x + w > f[0] and y < f[3] and y + h > f[1] for f in heads):
             continue  # a hand on the face: redrawing it would damage the face
@@ -551,6 +683,10 @@ def fix_hands(job, img, seed):
         job.step(f"Correcting hand {done}")
         side = max(w, h) * 1.7
         box = fit_box(x + w / 2, y + h / 2, side, side, img)
+        if job.kind == "flux":
+            redraw(job, img, box, (512, 512), "Realistic close-up photo of a natural human hand with five fingers and correct anatomy. Keep the pose, sleeve, "
+                   "objects and light.", (), seed + 40 + done, 0.55, True)
+            continue
         guide = shape.crop([int(round(v)) for v in box]).resize((512, 512), Image.BILINEAR)
         redraw(job, img, box, (512, 512), "RAW photo, close-up of a natural human hand, five fingers, correct anatomy, realistic skin, sharp focus",
                [unit("None", model("control_sd15_inpaint_depth_hand"), guide, 0.9)], seed + 40 + done, 0.55, True,
@@ -558,10 +694,162 @@ def fix_hands(job, img, seed):
     return done
 
 
+# ---------------------------------------------------------------- drawing with FLUX.3
+
+FLUX_STYLE = "Realistic cinematic photo, natural skin texture, sharp focus."
+OTHERS = r"crowd|people|friends|children|kids|customers|passengers|guests|audience|soldiers|patient|baby|someone|stranger|man|woman|boy|girl"
+
+
+def traits(c, outfit=True):
+    """Like person(), in plain words: FLUX does not read weights in brackets."""
+    return re.sub(r"\((wearing .*?):1\.2\)", r"\1", person(c, outfit))
+
+
+def within(img, w, h):
+    """Smaller copy inside w x h, with sides the model can use."""
+    k = min(w / img.width, h / img.height)
+    return img.resize([max(64, round(v * k / 16) * 16) for v in img.size], Image.LANCZOS)
+
+
+def head_of(img, side):
+    """Only the head: a whole photo would also bring its background and pose."""
+    found = faces.find(img)
+    if not found:
+        return within(img, side, side)
+    x1, y1, x2, y2 = biggest(found)[0]
+    h = (y2 - y1) * 1.75
+    box = fit_box((x1 + x2) / 2, (y1 + y2) / 2 - (y2 - y1) * 0.1, h, h, img)
+    return img.crop([int(v) for v in box]).resize((side, side), Image.LANCZOS)
+
+
+def flux_cast(chars, refs, shot):
+    """Reference pictures and the sentences that say who is on which picture."""
+    images, lines = [], []
+    pair = len(chars) == 2
+    for i, (c, (photos, look, _)) in enumerate(zip(chars, refs)):
+        who = c.get("gender", "man")
+        first = len(images) + 1
+        for photo in photos[:1 if pair else 2]:
+            images.append(head_of(photo, 256 if pair or len(photos) > 1 else 320))
+        shown = f"image {first}" if len(images) == first else f"images {first} and {first + 1}"
+        line = f"The {who} has exactly the face from {shown}"
+        if pair:
+            line = f"On the {'left' if i == 0 else 'right'} is the {who} with exactly the face from {shown}"
+        if look is not None and shot != "close":
+            images.append(within(look, *((240, 448) if pair else (288, 528))))
+            line += f" and the clothes from image {len(images)}"
+        lines.append(f"{line}: {traits(c)}.")
+    return images, " ".join(lines)
+
+
+def flux_scene(text, chars):
+    """Names mean nothing to the model. With two people of one kind it also has to know which of them is meant."""
+    for i, c in enumerate(chars):
+        who = f"the {c.get('gender', 'man')}"
+        if len(chars) == 2 and chars[0].get("gender") == chars[1].get("gender"):
+            who += " on the left" if i == 0 else " on the right"
+        text = re.sub(rf"(?<!\w){re.escape(c['name'])}(?!\w)", who, text, flags=re.I)
+    return text[:1].upper() + text[1:].rstrip(" .,") + "."
+
+
+def fix_faces_flux(job, img, chars, refs, seed, scene="", only_weak=False):
+    """Draw faces again from the character's photos, one at a time, and keep a new face only when it is closer to the character."""
+    before = likeness_of(img, refs)
+    for i, (c, ref, (box, _)) in enumerate(zip(chars, refs, faces.find(img))):
+        if only_weak and before and before[i] >= 0.5:
+            continue
+        x1, y1, x2, y2 = box
+        side = max(x2 - x1, y2 - y1) * 2.4
+        area = fit_box((x1 + x2) / 2, (y1 + y2) / 2, side, side, img)
+        size = min(640, max(448, round((area[2] - area[0]) / 16) * 16))
+        job.step("Perfecting the face" if len(chars) == 1 else f"Perfecting face {i + 1} of {len(chars)}")
+        new = img.copy()
+        who = c.get("gender", "man")
+        redraw(job, new, area, (size, size), f"{FLUX_STYLE} {scene} Close-up of the {who}, with exactly the face from image 1: {traits(c)}. "
+               "Keep the head direction, the expression, the clothes, the background and the light.", (), seed + 20 + i, 0.6, True,
+               refs=[head_of(p, 256) for p in ref[0][:2]])
+        after = likeness_of(new, refs)
+        if after and (not before or after[i] > before[i]):
+            img.paste(new)
+            before = after
+    return before
+
+
+def render_flux(job, text, chars, size, shot, light, seed, pose, best, negative):
+    wide = len(chars) == 2 or shot == "wide"
+    dims = FLUX_SIZES.get(size) or FLUX_SIZES["landscape" if wide else "panel"]
+    scene = flux_scene(text, chars)
+    refs = [references(c) for c in chars]
+    images, who = flux_cast(chars, refs, shot)
+    parts = [FLUX_STYLE, scene, f"{SHOTS[shot].capitalize()}." if SHOTS.get(shot) else "", who]
+    alone = bool(chars) and not re.search(rf"\b(?:{OTHERS})\b", text, re.I)  # the scene asks for nobody else
+    if chars:
+        if alone:
+            parts.append("Only one person in the picture." if len(chars) == 1 else "Only these two people in the picture.")
+        parts.append("The facial expression is clear and strong and fits the scene.")
+        if "camera" not in text.lower():
+            parts.append("Candid, nobody looks at the camera.")
+    if pose:
+        images.append(within(pose, 384, 512))
+        parts.append(f"Copy only the body pose from image {len(images)}, not its face, clothes or background.")
+    if LIGHTS.get(light):
+        parts.append(f"{LIGHTS[light].capitalize()}.")
+    if negative:
+        parts.append(f"The picture contains none of these: {negative}.")
+    prompt = " ".join(x for x in parts if x)
+
+    tries = []
+    for n in range(2 if best and chars else 1):
+        job.step("Drawing the scene" if n == 0 else f"{tries[-1][1]}, drawing again")
+        img = flux.draw(job, prompt, dims, seed + n * 1000, images)
+        seen = len(faces.find(img)) if chars else 0  # a person seen from behind has no face: only too few of two is a mistake
+        problem = f"Only {seen} of 2 faces are visible" if len(chars) == 2 and seen < 2 else ""
+        if alone and faces.count(img) > len(chars):
+            problem = "An extra person appeared"
+        tries.append((not problem, problem, n, img))
+        if not problem:
+            break
+    _, note, n, img = max(tries, key=lambda t: (t[0], -t[2]))
+    seed += n * 1000
+    if len(chars) == 2:  # the model may have swapped the sides
+        straight, crossed = likeness_of(img, refs), likeness_of(img, refs[::-1])
+        if straight and sum(crossed) > sum(straight) + 0.15:
+            chars, refs = chars[::-1], refs[::-1]
+    report = dict(seed=seed, note=note, match=likeness_of(img, refs) if chars else None, hands=None, clothes=None, order=[c["id"] for c in chars])
+    if best:
+        if report["match"] and min(report["match"]) < 0.5:
+            report["match"] = fix_faces_flux(job, img, chars, refs, seed, scene, only_weak=True)
+        job.step("Adding detail")
+        img = flux.double(job, img)
+    if chars:
+        report["faces"] = face_places(img, chars)
+    return img, report
+
+
+def render_anime(job, text, chars, size, shot, light, seed, best):
+    """Drawn styles: the character's look guides the picture. Face copying only works on photos."""
+    if size not in SIZES:
+        size = "landscape" if len(chars) == 2 or shot == "wide" else "portrait"
+    who = " and ".join(re.sub(r"^\d+ year old", "", person(c)).strip() for c in chars)
+    prompt = ", ".join(x for x in ("masterpiece, best quality", SHOTS.get(shot, ""), f"({without_names(text, chars)}:1.2)", who, LIGHTS.get(light, "")) if x)
+    looks = [references(c)[1] for c in chars]
+    job.step("Drawing the scene")
+    img = draw(job, prompt, SIZES[size], seed, [look_unit(x, 0.55 / len(chars)) for x in looks if x is not None])
+    if best:
+        job.step("Adding detail")
+        img = enlarge(img, upscaler="RealESRGAN_x4plus_anime_6B")
+    return img, dict(seed=seed, note="", match=None, hands=None, clothes=None, order=[c["id"] for c in chars])
+
+
 def render(job, text, chars, size="auto", shot="auto", light="auto", seed=None, pose=None, likeness=0.8, best=True, negative=""):
     """Draw, check and repair one picture. Returns the picture and a report."""
     job.negative = f", {negative}" if negative else ""  # the user's own words, added to every pass of this picture
     seed = seed if seed is not None else random.randrange(2 ** 31)
+    if job.kind == "flux":
+        return render_flux(job, text, chars, size, shot, light, seed, pose, best, negative)
+    if job.kind == "anime":
+        return render_anime(job, text, chars, size, shot, light, seed, best)
+    forge.use(job, job.checkpoint)
     if size not in SIZES:
         size = "landscape" if len(chars) == 2 or shot == "wide" else "portrait"
     dims, glow = SIZES[size], LIGHTS.get(light, "")
@@ -667,18 +955,30 @@ class Job:
     def __init__(self, title, work, **about):
         self.id, self.title, self.work, self.about = new_id(), title, work, about
         self.state, self.message, self.result, self.cancelled = "waiting", "Waiting", None, False
-        self.started = None
+        self.started, self.progress = None, ""
+        self.model = current_model()  # as picked when the work was ordered
+        self.kind = self.model["kind"]
+
+    @property
+    def checkpoint(self):
+        return CHECKPOINT if self.kind == "flux" else self.model["id"]
 
     def step(self, message):
         self.check()
         self.message = message
+
+    def for_photos(self):
+        """Characters are always made with a model for real faces."""
+        if self.kind == "anime":
+            self.model = next((m for m in all_models() if m["kind"] != "anime"), self.model)
+            self.kind = self.model["kind"]
 
     def check(self):
         if self.cancelled:
             raise Cancelled()
 
     def view(self):
-        return dict(id=self.id, title=self.title, state=self.state, message=self.message, result=self.result,
+        return dict(id=self.id, title=self.title, state=self.state, message=self.message, progress=self.progress, result=self.result, model=self.model["name"],
                     seconds=int(time.time() - self.started) if self.started and self.state == "running" else 0, **self.about)
 
 
@@ -699,11 +999,6 @@ def worker():
         job = work_queue.get()
         try:
             job.state, job.started = "running", time.time()
-            while not forge.ready:
-                if forge.error:
-                    raise RuntimeError(forge.error)
-                job.step("The image engine is starting")
-                time.sleep(1)
             job.result = job.work(job)
             job.state, job.message = "done", "Done"
         except Cancelled:
@@ -783,13 +1078,21 @@ def all_of(base):
 @app.get("/api/state")
 def state():
     recent = [dict(x, image=url(IMAGES / x["id"] / "image.png")) for x in all_of(IMAGES)[:60]]
-    return dict(ready=forge.ready, error=forge.error, characters=[char_view(c) for c in all_of(CHARS)],
+    return dict(models=all_models(), model=current_model()["id"], characters=[char_view(c) for c in all_of(CHARS)],
                 stories=[story_view(s) for s in all_of(STORIES)], images=recent, jobs=[j.view() for j in jobs.values()])
 
 
 @app.get("/api/jobs")
 def job_list():
-    return dict(ready=forge.ready, error=forge.error, jobs=[j.view() for j in jobs.values()])
+    return dict(jobs=[j.view() for j in jobs.values()])
+
+
+@app.post("/api/model")
+def pick_model(body: dict):
+    if body.get("id") not in [m["id"] for m in all_models()]:
+        raise HTTPException(400, "This model is not installed")
+    write_json(DATA / "settings.json", dict(read_json(DATA / "settings.json", {}), model=body["id"]))
+    return {"ok": True}
 
 
 @app.post("/api/stop")
@@ -829,9 +1132,14 @@ def suggest_faces(body: dict):
 
     def work(job):
         out = []
+        job.for_photos()
         for i in range(3):
             job.step(f"Face {i + 1} of 3")
-            img = draw(job, f"RAW photo, head and shoulders portrait of a {person(c)}, looking at the camera, neutral expression, plain grey background, "
+            if job.kind == "flux":
+                img = flux.draw(job, f"{FLUX_STYLE} Head and shoulders portrait of a {traits(c)}. Looking at the camera, neutral expression, plain light grey background, "
+                                     "soft studio light.", (512, 576), random.randrange(2 ** 31))
+            else:
+                img = draw(job, f"RAW photo, head and shoulders portrait of a {person(c)}, looking at the camera, neutral expression, plain grey background, "
                             "soft studio light, realistic skin texture, sharp focus, 85mm", (512, 640), random.randrange(2 ** 31))
             buf = io.BytesIO()
             img.save(buf, "JPEG", quality=92)
@@ -842,8 +1150,15 @@ def suggest_faces(body: dict):
 
 def make_look(job, c):
     d = CHARS / c["id"]
+    job.for_photos()
     job.step("Drawing the full look")
     photos = references(c)[0]
+    if job.kind == "flux":
+        who = c.get("gender", "man")
+        img = flux.draw(job, f"{FLUX_STYLE} Full body photo from head to shoes of one {who} with exactly the face from image 1: {traits(c)}. Standing straight, "
+                             "facing the camera, arms at the sides, shoes visible, plain light grey background.", (400, 720), random.randrange(2 ** 31), [head_of(photos[0], 320)])
+        img.save(d / "look.png")
+        return
     for n in range(3):
         img = draw(job, f"(full body shot:1.4) of a {person(c)}, standing, facing the camera, (legs and shoes visible:1.3), head to toe, seen from a distance, "
                         f"plain white background, sharp focus {FACEID_LORA}", (512, 832), random.randrange(2 ** 31), face_units(photos, 0.5),
@@ -942,7 +1257,7 @@ def make_image(body: dict):
         item = new_id()
         (IMAGES / item).mkdir()
         img.save(IMAGES / item / "image.png")
-        write_json(IMAGES / item / "info.json", dict(id=item, created=time.time(), prompt=text, size=img.size, **report))
+        write_json(IMAGES / item / "info.json", dict(id=item, created=time.time(), prompt=text, size=img.size, model=job.model["name"], **report))
         return item
     return add_job("Picture", work, kind="image")
 
@@ -964,9 +1279,11 @@ def bigger_file(job, path):
     img = Image.open(path).convert("RGB")
     if img.width * img.height > 7e6:
         raise RuntimeError("This picture is already at the largest size")
-    body = dict(prompt="RAW photo, detailed skin texture, sharp focus", negative_prompt=NEGATIVE, steps=20, cfg_scale=5, sampler_name="DPM++ 2M",
+    forge.use(job, job.checkpoint)
+    anime = job.kind == "anime"
+    body = dict(prompt="masterpiece, best quality, detailed" if anime else "RAW photo, detailed skin texture, sharp focus", negative_prompt=NEGATIVE_ANIME if anime else NEGATIVE, steps=20, cfg_scale=5, sampler_name="DPM++ 2M",
                 init_images=[encode(img)], save_images=False, script_name="تكبير لا محدود (Infinite Upscale)",
-                script_args=[2.0, 0.2, 640, 96, UPSCALER, True])
+                script_args=[2.0, 0.2, 640, 96, "RealESRGAN_x4plus_anime_6B" if anime else UPSCALER, True])
     out = Image.open(io.BytesIO(base64.b64decode(forge.call("/sdapi/v1/img2img", body)["images"][0]))).convert("RGB")
     job.check()
     out.save(path)
@@ -979,6 +1296,7 @@ def repair(job, path, info, what):
     chars = [c for c in (read_json(CHARS / i / "info.json") for i in info.get("order") or []) if c]
     refs, seed = [references(c) for c in chars], random.randrange(2 ** 31)
     values = {}
+    job.for_photos()
     if what == "hands":
         values["hands"] = fix_hands(job, img, seed)
         if not values["hands"]:
@@ -986,7 +1304,11 @@ def repair(job, path, info, what):
     else:
         if not chars:
             raise RuntimeError("This picture has no saved character")
-        fix_faces(job, img, chars, refs, seed, 0.9)
+        if job.kind == "flux":
+            fix_faces_flux(job, img, chars, refs, seed)
+        else:
+            forge.use(job, job.checkpoint)
+            fix_faces(job, img, chars, refs, seed, 0.9)
     img.save(path)
     if chars:
         values["match"] = likeness_of(img, refs)
@@ -1077,7 +1399,7 @@ def queue_scene(story, scene):
         opts = dict(now["options"], shot=mine.get("shot", "auto"))
         img, report = render(job, mine["text"], cast(now, mine), **opts)
         img.save(STORIES / story["id"] / f"{scene['id']}.png")
-        update_scene(story["id"], scene["id"], size=img.size, **report)
+        update_scene(story["id"], scene["id"], **dict(dict(faces=None), size=img.size, model=job.model["name"], **report))
         return scene["id"]
     return add_job(scene["text"][:60], work, kind="scene", story=story["id"], scene=scene["id"])
 
@@ -1160,7 +1482,6 @@ def delete_story(item: str):
 
 def main():
     import uvicorn
-    forge.start()
     threading.Thread(target=worker, daemon=True).start()
     local = f"http://127.0.0.1:{PORT}/"
     if os.environ.get("STUDIO_NO_BROWSER") != "1":
