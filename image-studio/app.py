@@ -378,7 +378,16 @@ class Faces:
         with self.lock:
             return len(self.search(img, 0.2))
 
-    def search(self, img, smallest=0.35):
+    def mouths(self, img):
+        """How open every mouth is, in the same order as find(). None when the landmarks are missing."""
+        out = []
+        with self.lock:
+            for f in self.search(img, raw=True):
+                p = f.get("landmark_3d_68")
+                out.append(None if p is None else float(np.linalg.norm(p[62][:2] - p[66][:2]) / (np.linalg.norm(p[27][:2] - p[8][:2]) + 1e-6)))
+        return out
+
+    def search(self, img, smallest=0.35, raw=False):
         if self.app is None:
             from insightface.app import FaceAnalysis
             self.app = FaceAnalysis(name="buffalo_l", root=str(WEBUI / "models" / "insightface"), providers=["CPUExecutionProvider"])
@@ -393,7 +402,8 @@ class Faces:
         if found:  # drop tiny background faces
             widest = found[0].bbox[2] - found[0].bbox[0]
             found = [f for f in found if f.bbox[2] - f.bbox[0] > widest * smallest]
-        return sorted(((tuple(float(v) for v in f.bbox), f.normed_embedding) for f in found), key=lambda f: f[0][0])
+        found = sorted(found, key=lambda f: float(f.bbox[0]))
+        return found if raw else [(tuple(float(v) for v in f.bbox), f.normed_embedding) for f in found]
 
 
 faces = Faces()
@@ -603,8 +613,8 @@ def same_light(new, old):
     return Image.fromarray((np.clip(cv2.cvtColor(a.astype(np.float32), cv2.COLOR_LAB2RGB), 0, 1) * 255).astype(np.uint8))
 
 
-def redraw(job, img, box, size, prompt, units, seed, denoise, ellipse, avoid="", refs=()):
-    """Draw one region again at the model's native size and blend it back."""
+def redraw(job, img, box, size, prompt, units, seed, denoise, ellipse, avoid="", refs=(), only=None):
+    """Draw one region again at the model's native size and blend it back. only: a smaller box, when just that part of the new drawing is used."""
     box = [int(round(v)) for v in box]
     part = img.crop(box)
     if job.kind == "flux":
@@ -612,7 +622,11 @@ def redraw(job, img, box, size, prompt, units, seed, denoise, ellipse, avoid="",
         new = same_light(new, part.resize(new.size, Image.LANCZOS))
     else:
         new = draw(job, prompt, size, seed, units, part, denoise, avoid=avoid)
-    img.paste(new.resize(part.size, Image.LANCZOS), box[:2], soft_mask(box, img.size, ellipse))
+    new = new.resize(part.size, Image.LANCZOS)
+    if only:
+        only = [int(round(v)) for v in (max(only[0], box[0]), max(only[1], box[1]), min(only[2], box[2]), min(only[3], box[3]))]
+        new, box = new.crop((only[0] - box[0], only[1] - box[1], only[2] - box[0], only[3] - box[1])), only
+    img.paste(new, box[:2], soft_mask(box, img.size, ellipse))
 
 
 def fit_box(cx, cy, w, h, img):
@@ -900,15 +914,23 @@ def fix_faces_flux(job, img, chars, refs, seed, scene="", below=None):
         area = fit_box((x1 + x2) / 2, (y1 + y2) / 2, side, side, img)
         size = min(640, max(448, round((area[2] - area[0]) / 16) * 16))
         job.step("Perfecting the face" if len(chars) == 1 else f"Perfecting face {i + 1} of {len(chars)}")
-        new = img.copy()
-        who = c.get("gender", "man")
-        redraw(job, new, area, (size, size), f"{FLUX_STYLE} {scene} Close-up of the {who}, with exactly the face that image 1 shows from several angles: {traits(c)}. "
-               "Keep the same strong expression, the head direction, the clothes, the background and the light.", (), seed + 20 + i, 0.6, True,
-               refs=[face_strip(c, ref[0])])
-        after = likeness_of(new, refs)
-        if after and (not before or after[i] > before[i]):
-            img.paste(new)
-            before = after
+        who, w, h = c.get("gender", "man"), x2 - x1, y2 - y1
+        face = (x1 - w * 0.22, y1 - h * 0.18, x2 + w * 0.22, y2 + h * 0.16)  # the mask fades inside it, so hair, scarf and background stay untouched
+        mouth = (faces.mouths(img) + [None] * (i + 1))[i]
+        talking = mouth is not None and mouth > 0.06
+        for strength in (0.6, 0.42):
+            new = img.copy()
+            redraw(job, new, area, (size, size), f"{FLUX_STYLE} {scene} Close-up of the {who}{' with a wide open mouth' if talking else ''}, with exactly the face that image 1 shows from "
+                   f"several angles: {traits(c)}. Keep the same strong expression{', the open mouth' if talking else ''}, the head direction, the clothes, the background and the light. "
+                   "Image 1 only shows who it is, not the expression.", (), seed + 20 + i, strength, True, refs=[face_strip(c, ref[0])], only=face)
+            after = likeness_of(new, refs)
+            now = (faces.mouths(new) + [None] * (i + 1))[i]
+            if talking and now is not None and now < mouth * 0.5:
+                continue  # closer, but the expression is gone: try a lighter touch
+            if after and (not before or after[i] > before[i]):
+                img.paste(new)
+                before = after
+            break
     return before
 
 
@@ -1025,7 +1047,7 @@ def cut_page(img, counts):
                 x1, y1, x2, y2 = x1 + (side == 2), y1 + (side == 0), x2 - (side == 3), y2 - (side == 1)
                 if x2 - x1 < 64 or y2 - y1 < 64:
                     return None
-        return x1 + 2, y1 + 2, x2 - 2, y2 - 2
+        return x1 + 3, y1 + 3, x2 - 3, y2 - 3
 
     edges = [gap(white.mean(1), H * k / len(counts), H * 0.11) for k in range(1, len(counts))]
     if None in edges:
@@ -1056,8 +1078,9 @@ def place_in(text):
     return found[-1] if found else ""
 
 
-def page_prompt(rows, people, shown, light, negative):
-    """rows: [[(text, speech, shot), ...], ...]. Characters keep their names here: each is tied to a reference image."""
+def page_prompt(rows, people, shown, light, negative, where=""):
+    """rows: [[(text, speech, shot), ...], ...]. Characters keep their names here: each is tied to a reference image.
+    where: the place of the scene before this page."""
     total = sum(map(len, rows))
     names = ROW_NAMES[len(rows)]
     parts = [f"A page with {total} separate realistic cinematic photos, arranged like a photo story, each in a thin black frame, with clean straight white gaps between them.",
@@ -1066,7 +1089,7 @@ def page_prompt(rows, people, shown, light, negative):
     for i, c in enumerate(people):
         parts.append(f"{c['name']} is the {c.get('gender', 'man')} from reference image {i + 1}, with exactly the same face, face shape, nose, eyes and skin"
                      f"{' and exactly the same clothes and sleeve length' if shown[i] else ''}: {traits(c)}.")
-    n, where = 0, ""
+    n = 0
     for name, row in zip(names, rows):
         for place, (text, speech, shot) in zip(PLACES[len(row)], row):
             n += 1
@@ -1094,13 +1117,13 @@ def page_prompt(rows, people, shown, light, negative):
 PAGE_SIZES = {1: (864, 480), 2: (704, 704), 3: (640, 896)}
 
 
-def draw_page(job, rows, people, light, negative, seed, steps):
+def draw_page(job, rows, people, light, negative, seed, steps, where=""):
     """One drawing for the whole page. Returns (picture, panel boxes or None)."""
     for c in people:
         make_angles(job, c)
     refs = [references(c) for c in people]
     sheets = [sheet(c, photos, look, len(people) == 1) for c, (photos, look, _) in zip(people, refs)]
-    prompt = page_prompt(rows, people, [look is not None for _, look, _ in refs], light, negative)
+    prompt = page_prompt(rows, people, [look is not None for _, look, _ in refs], light, negative, where)
     job.step("Drawing the whole page")
     img = flux.draw(job, prompt, PAGE_SIZES[len(rows)], seed, sheets, steps=steps)
     return img, cut_page(img, [len(row) for row in rows])
@@ -1754,9 +1777,11 @@ def queue_page(story, page):
             people.update({c["id"]: c for c in dress[x["id"]] if c["id"] not in people})
         people = list(people.values())[:2]
         wanted = [[(x["text"], x.get("speech", ""), x.get("shot", "auto")) for x in row] for row in rows]
+        earlier = now["scenes"][:now["scenes"].index(mine[0])]
+        where = next(filter(None, (place_in(x["text"]) for x in reversed(earlier))), "")
         for _ in range(2):
             seed = random.randrange(2 ** 31)
-            img, boxes = draw_page(job, wanted, people, opts.get("light", "auto"), opts.get("negative", ""), seed, 12)
+            img, boxes = draw_page(job, wanted, people, opts.get("light", "auto"), opts.get("negative", ""), seed, 12, where)
             if boxes:
                 break
         if not boxes:  # the model did not follow the layout twice: draw these scenes one by one
