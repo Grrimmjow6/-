@@ -889,11 +889,11 @@ def face_strip(c, photos):
     return out
 
 
-def fix_faces_flux(job, img, chars, refs, seed, scene="", only_weak=False):
+def fix_faces_flux(job, img, chars, refs, seed, scene="", below=None):
     """Draw faces again from the character's photos, one at a time, and keep a new face only when it is closer to the character."""
     before = likeness_of(img, refs)
     for i, (c, ref, (box, _)) in enumerate(zip(chars, refs, faces.find(img))):
-        if only_weak and before and before[i] >= 0.45:
+        if below and before and before[i] >= below:
             continue
         x1, y1, x2, y2 = box
         side = max(x2 - x1, y2 - y1) * 2.4
@@ -958,12 +958,161 @@ def render_flux(job, text, chars, size, shot, light, seed, pose, best, negative)
     report = dict(seed=seed, note=note, match=likeness_of(img, refs) if chars else None, hands=None, clothes=None, order=[c["id"] for c in chars])
     if best:
         if report["match"] and min(report["match"]) < 0.45:
-            report["match"] = fix_faces_flux(job, img, chars, refs, seed, scene, only_weak=True)
+            report["match"] = fix_faces_flux(job, img, chars, refs, seed, scene, below=0.45)
         job.step("Adding detail")
         img = flux.double(job, img)
     if chars:
         report["faces"] = face_places(img, chars)
     return img, report
+
+
+# a whole comic page in one drawing
+
+def plan_pages(story, scenes):
+    """Share scenes out over pages of up to three rows: a scene for two people gets a full row, others go in pairs.
+    A page has two people at most, each in one outfit. Returns [[row, ...], ...] where a row is one or two scenes."""
+    pages, people = [], {}
+    rows = []
+    for x in scenes:
+        chars = cast(story, x)
+        worn = {c["id"]: wanted_outfit(c, x["text"], x.get("outfit", ""), [o["name"] for o in chars if o["id"] != c["id"]]).lower() for c in chars}
+        both = {**people, **worn}
+        if len(both) > 2 or any(people.get(k, v) != v for k, v in worn.items()):
+            pages.append(rows)
+            rows, both = [], worn
+        pair = rows and len(chars) < 2 and len(rows[-1]) == 1 and rows[-1][0][1] < 2
+        if pair:
+            rows[-1].append((x, len(chars)))
+        else:
+            if len(rows) == 3:
+                pages.append(rows)
+                rows, both = [], worn
+            rows.append([(x, len(chars))])
+        people = both
+    pages.append(rows)
+    return [[[x for x, _ in row] for row in rows] for rows in pages if rows]
+
+
+def cut_page(img, counts):
+    """Find the white gaps between the panels. counts: panels in every row. Returns their boxes, or None when the page was not drawn as asked."""
+    a = np.asarray(img.convert("RGB"))
+    white = a.min(2) > 205
+    dark = a.max(2) < 75
+    H, W = white.shape
+
+    def gap(share, at, reach):
+        """(start, end) of the white line nearest to where it should be."""
+        ok = [i for i in range(max(0, int(at - reach)), min(len(share), int(at + reach))) if share[i] > 0.9]
+        if not ok:
+            return None
+        lo = hi = min(ok, key=lambda i: abs(i - at))
+        while lo > 0 and share[lo - 1] > 0.9:
+            lo -= 1
+        while hi < len(share) - 1 and share[hi + 1] > 0.9:
+            hi += 1
+        return lo, hi + 1
+
+    def trim(x1, y1, x2, y2):
+        """Take off what is left of the white margin and the black frame."""
+        for side in range(4):
+            line = {0: lambda m: m[y1, x1:x2], 1: lambda m: m[y2 - 1, x1:x2], 2: lambda m: m[y1:y2, x1], 3: lambda m: m[y1:y2, x2 - 1]}[side]
+            left, frame = int(0.06 * max(W, H)), 9
+            while left and line(white).mean() > 0.8 or frame and line(dark).mean() > 0.7:
+                if line(white).mean() > 0.8:
+                    left -= 1
+                else:
+                    frame -= 1
+                x1, y1, x2, y2 = x1 + (side == 2), y1 + (side == 0), x2 - (side == 3), y2 - (side == 1)
+                if x2 - x1 < 64 or y2 - y1 < 64:
+                    return None
+        return x1 + 2, y1 + 2, x2 - 2, y2 - 2
+
+    edges = [gap(white.mean(1), H * k / len(counts), H * 0.11) for k in range(1, len(counts))]
+    if None in edges:
+        return None
+    tops, ends = [0] + [e[1] for e in edges], [e[0] for e in edges] + [H]
+    boxes = []
+    for top, end, n in zip(tops, ends, counts):
+        if end - top < H / len(counts) * 0.5:
+            return None
+        cols = [(0, W)]
+        if n == 2:
+            middle = gap(white[top:end].mean(0), W / 2, W * 0.14)
+            if not middle:
+                return None
+            cols = [(0, middle[0]), (middle[1], W)]
+        boxes += [trim(x1, top, x2, end) for x1, x2 in cols]
+    return None if None in boxes else boxes
+
+
+PLACES = {1: ["full width"], 2: ["left", "right"]}
+ROW_NAMES = {1: ["only row"], 2: ["top row", "bottom row"], 3: ["top row", "middle row", "bottom row"]}
+
+
+def page_prompt(rows, people, shown, light, negative):
+    """rows: [[(text, speech, shot), ...], ...]. Characters keep their names here: each is tied to a reference image."""
+    total = sum(map(len, rows))
+    names = ROW_NAMES[len(rows)]
+    parts = [f"A page with {total} separate realistic cinematic photos, arranged like a photo story, each in a thin black frame, with clean straight white gaps between them.",
+             "Layout: " + ", ".join(f"the {name} {'is one wide photo across the full page' if len(row) == 1 else 'has two photos side by side'}" for name, row in zip(names, rows)) + ".",
+             "The same people appear in all photos, with identical faces and identical clothes every time."]
+    for i, c in enumerate(people):
+        parts.append(f"{c['name']} is the {c.get('gender', 'man')} from reference image {i + 1}, with exactly the same face, face shape, nose, eyes and skin"
+                     f"{' and exactly the same clothes and sleeve length' if shown[i] else ''}: {traits(c)}.")
+    n = 0
+    for name, row in zip(names, rows):
+        for place, (text, speech, shot) in zip(PLACES[len(row)], row):
+            n += 1
+            line = f"Photo {n}, {name}, {place}: {text[:1].upper() + text[1:].rstrip(' .,')}"
+            if SHOTS.get(shot):
+                line += f", {SHOTS[shot]}"
+            speakers = [c["name"] for c in people if re.search(rf"^{re.escape(c['name'])}:", speech, re.I | re.M)]
+            if speakers:
+                line += f", {speakers[0]} is talking"
+            parts.append(line + ".")
+    parts.append("Every face is large, sharp and clearly visible, with a strong natural expression that fits the moment. Correct hands with five fingers. "
+                 "Candid, nobody looks at the camera. Natural skin texture, sharp focus.")
+    if LIGHTS.get(light):
+        parts.append(f"{LIGHTS[light].capitalize()}.")
+    if negative:
+        parts.append(f"The photos contain none of these: {negative}.")
+    parts.append("Pure photographs without any writing. The reference images only show what the people look like, do not copy their layout, pose or plain grey background.")
+    return " ".join(parts)
+
+
+PAGE_SIZES = {1: (864, 480), 2: (704, 704), 3: (640, 896)}
+
+
+def draw_page(job, rows, people, light, negative, seed, steps):
+    """One drawing for the whole page. Returns (picture, panel boxes or None)."""
+    for c in people:
+        make_angles(job, c)
+    refs = [references(c) for c in people]
+    sheets = [sheet(c, photos, look, len(people) == 1) for c, (photos, look, _) in zip(people, refs)]
+    prompt = page_prompt(rows, people, [look is not None for _, look, _ in refs], light, negative)
+    job.step("Drawing the whole page")
+    img = flux.draw(job, prompt, PAGE_SIZES[len(rows)], seed, sheets, steps=steps)
+    return img, cut_page(img, [len(row) for row in rows])
+
+
+def finish_panel(job, img, chars, text, seed, best):
+    """Check one panel cut from a page, and bring its faces closer to the characters."""
+    report = dict(seed=seed, note="", match=None, hands=None, clothes=None, faces=None, order=[c["id"] for c in chars])
+    if not chars:
+        return report
+    refs = [references(c) for c in chars]
+    if len(chars) == 2:
+        straight, crossed = likeness_of(img, refs), likeness_of(img, refs[::-1])
+        if straight and sum(crossed) > sum(straight):
+            chars, refs = chars[::-1], refs[::-1]
+    report.update(match=likeness_of(img, refs), order=[c["id"] for c in chars])
+    if report["match"] and best:
+        report["match"] = fix_faces_flux(job, img, chars, refs, seed, flux_scene(text, chars), below=0.7)
+    seen = len(faces.find(img))
+    if len(chars) == 2 and seen < 2:
+        report["note"] = f"Only {seen} of 2 faces are visible"
+    report["faces"] = face_places(img, chars)
+    return report
 
 
 def render_anime(job, text, chars, size, shot, light, seed, best):
@@ -1573,6 +1722,56 @@ def queue_scene(story, scene):
     return add_job(scene["text"][:60], work, kind="scene", story=story["id"], scene=scene["id"])
 
 
+def queue_page(story, page):
+    """Draw every scene of one page in a single generation, then cut it into panels, so that each can still be fixed or redone alone."""
+    def work(job):
+        job.model = next((m for m in all_models() if m["kind"] == "flux"), None) or job.model
+        if job.model["kind"] != "flux":
+            raise RuntimeError("One-shot page needs FLUX.3")
+        job.kind = "flux"
+        now = load(STORIES, story["id"])
+        opts, rows = now["options"], {}
+        for x in now["scenes"]:
+            if x.get("page") == page:
+                rows.setdefault(x["row"], []).append(x)
+        rows = [rows[k] for k in sorted(rows)]
+        mine, people, dress = [x for row in rows for x in row], {}, {}
+        if not mine:
+            return page
+        for x in mine:
+            dress[x["id"]] = dressed(job, cast(now, x), x["text"], x.get("outfit", ""))
+            people.update({c["id"]: c for c in dress[x["id"]] if c["id"] not in people})
+        people = list(people.values())[:2]
+        wanted = [[(x["text"], x.get("speech", ""), x.get("shot", "auto")) for x in row] for row in rows]
+        for _ in range(2):
+            seed = random.randrange(2 ** 31)
+            img, boxes = draw_page(job, wanted, people, opts.get("light", "auto"), opts.get("negative", ""), seed, 16 if opts.get("best") else 12)
+            if boxes:
+                break
+        if not boxes:  # the model did not follow the layout twice: draw these scenes one by one
+            for x in mine:
+                queue_scene(now, x)
+            return page
+        scale = 1
+        if opts.get("best"):
+            job.step("Adding detail")
+            img, scale = flux.double(job, img), 2
+        cuts = [img.crop([v * scale for v in box]) for box in boxes]
+
+        def save(x, cut, report):
+            cut.save(STORIES / story["id"] / f"{x['id']}.png")
+            update_scene(story["id"], x["id"], size=cut.size, model=job.model["name"], cell=round(cut.height / cut.width, 4),
+                         worn={c["id"]: [c.get("outfit", ""), c.get("sleeves", "")] for c in dress[x["id"]]}, **report)
+        for x, cut in zip(mine, cuts):  # show the whole page at once, then improve it panel by panel
+            save(x, cut, finish_panel(job, cut, dress[x["id"]], x["text"], seed, False))
+        if opts.get("best"):
+            for x, cut in zip(mine, cuts):
+                save(x, cut, finish_panel(job, cut, dress[x["id"]], x["text"], seed, True))
+        return page
+    ids = [x["id"] for x in story["scenes"] if x.get("page") == page]
+    return add_job(f"Page {page + 1}", work, kind="scene", story=story["id"], scenes=ids)
+
+
 def update_scene(story, scene, **values):
     with lock:
         now = load(STORIES, story)
@@ -1593,10 +1792,29 @@ def make_story(body: dict):
     s = dict(id=new_id(), created=time.time(), title=str(body.get("title") or "My story").strip()[:100], characters=chars,
              options={k: v for k, v in options(body).items() if k not in ("shot", "outfit")},
              scenes=new_scenes(lines, chars))
+    alone, pages = s["scenes"], []
+    if body.get("oneshot"):
+        pages = plan_pages(s, s["scenes"])
+        alone = [rows[0][0] for rows in pages if sum(map(len, rows)) == 1]  # a page of one scene is a normal picture
+        pages = [rows for rows in pages if sum(map(len, rows)) > 1]
+        for n, rows in enumerate(pages):
+            for k, row in enumerate(rows):
+                for x in row:
+                    x.update(page=n, row=k)
     write_json(STORIES / s["id"] / "info.json", s)
-    for scene in s["scenes"]:
+    for n in range(len(pages)):
+        queue_page(s, n)
+    for scene in alone:
         queue_scene(s, scene)
     return story_view(s)
+
+
+@app.post("/api/stories/{item}/pages/{page}")
+def redo_page(item: str, page: int):
+    s = load(STORIES, item)
+    if not any(x.get("page") == page for x in s["scenes"]):
+        raise HTTPException(404, "Not found")
+    return queue_page(s, page)
 
 
 @app.post("/api/stories/{item}/scenes")

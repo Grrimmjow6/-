@@ -52,6 +52,7 @@ nav button{flex:1;border:0;border-radius:0;border-top:4px solid transparent;min-
 #toast{position:fixed;inset:calc(12px + env(safe-area-inset-top)) 16px auto;max-width:520px;margin:auto;background:var(--ink);color:var(--bg);padding:14px 18px;border-radius:10px;z-index:9}
 dialog{border:0;border-radius:16px;padding:22px;width:min(560px,calc(100vw - 24px));max-height:88vh;background:var(--bg);color:var(--ink)}dialog::backdrop{background:#000a}
 #view{width:auto;max-width:96vw;padding:10px}#view img{display:block;max-width:100%;max-height:74vh;margin:auto}
+.pagehead{grid-column:1/-1;margin-top:20px}
 </style>
 </head>
 <body>
@@ -71,6 +72,8 @@ dialog{border:0;border-radius:16px;padding:22px;width:min(560px,calc(100vw - 24p
       <span class="ar">كل سطر = صورة وحدة. اكتب اسم الشخصية داخل السطر عشان تطلع فيه، وركز على حركة وحدة ومكان واحد في كل سطر. الكلام بين علامتي تنصيص " " يطلع في فقاعة حوار.</span></div>
     <div class="field"><label for="storyTitle">Title</label><input id="storyTitle" dir="auto" maxlength="100">
       <span class="ar">اسم القصة، ويطلع فوق صفحة القصة المصورة. اختياري.</span></div>
+    <div class="field"><label for="storyMode">Drawing</label><select id="storyMode"><option value="">One picture per scene</option><option value="1">One-shot page</option></select>
+      <span class="ar" id="storyModeHelp"></span></div>
     <details><summary>More options</summary><span class="ar">ما تحتاجها عادةً، الإعدادات الحالية هي الأدق.</span><div id="storyOpts"></div></details>
     <div class="field"><button class="go" id="storyGo">Create story</button>
       <span class="ar" id="storyTime">يبدأ الرسم صورة ورا صورة، وتقدر تسكر الجوال وترجع لها.</span></div>
@@ -202,12 +205,15 @@ function draw(){
   $('storyList').innerHTML=S.stories.length?`<h2 style="margin-top:44px">Your stories</h2><div class="grid">${S.stories.map(s=>{const p=s.scenes.find(x=>x.image);return `<article class="card">${p?`<img class="main" src="${p.image}" alt="" loading="lazy">`:'<div class="blank">Not drawn yet</div>'}<h3 style="margin-top:10px" dir="auto">${esc(s.title)}</h3><p>${s.scenes.filter(x=>x.image).length} of ${s.scenes.length} scenes ready</p><button data-open="${s.id}">Open</button></article>`}).join('')}</div>`:'';
   drawStory()}
 
+const modeHelp=()=>$('storyModeHelp').textContent=$('storyMode').value?'يرسم لين 5 مشاهد كصفحة كوميك كاملة مرة وحدة بـFLUX.3، ثم يقصها للوحات ويقرّب كل وجه من شخصيتك. أسرع، والإضاءة والملابس أثبت بين اللوحات. كل صفحة تتحمل شخصيتين، وأي لوحة تقدر تعيدها لحالها.':'يرسم كل مشهد لحاله بحجم أكبر. أبطأ، وتفاصيل كل صورة أكثر.';
+$('storyMode').onchange=modeHelp;modeHelp();
+const pageOf=(s,x)=>x.page!=null&&s.scenes.find(y=>y.page===x.page).id==x.id; // first scene of a one-shot page
 function drawStory(){
   const s=S.stories.find(x=>x.id==openStory);$('storyNew').hidden=!!s;$('storyOpen').hidden=!s;if(!s){openStory=null;return}
   if($('storyOpen').contains(document.activeElement)&&/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName))return;
   $('storyOpen').innerHTML=`<button class="plain" data-close>Back to all stories</button><h2 dir="auto">${esc(s.title)}</h2>
   <div class="row" style="margin-top:14px"><button class="go" style="width:auto" data-export>Open comic pages</button><button class="plain" data-delstory>Delete story</button></div><span class="ar">Open comic pages: يرتب الصور كلوحات في صفحات كوميك مع فقاعات الحوار، وتقدر تحفظها.</span>
-  <div class="grid">${s.scenes.map((x,n)=>{const j=active(j=>j.scene==x.id);return `<article class="card" data-scene="${x.id}">${x.image?`<img class="main" src="${x.image}" alt="${esc(x.text)}" data-view loading="lazy">`:`<div class="blank">${j?esc(j.message):'Not drawn yet'}</div>`}
+  <div class="grid">${s.scenes.map((x,n)=>{const j=active(j=>j.scene==x.id||j.scenes?.includes(x.id));return `${pageOf(s,x)?`<div class="pagehead"><h3>One-shot page ${x.page+1}</h3><button data-page="${x.page}"${j?' disabled':''}>Redo page</button><span class="ar">يعيد رسم كل لوحات هذي الصفحة مرة وحدة. لو لوحة وحدة بس فيها خطأ، اضغط Redo تحتها.</span></div>`:''}<article class="card" data-scene="${x.id}">${x.image?`<img class="main" src="${x.image}" alt="${esc(x.text)}" data-view loading="lazy">`:`<div class="blank">${j?esc(j.message):'Not drawn yet'}</div>`}
    <p>${j&&x.image?`<span class="tag">${esc(j.message)}</span>`:checks(x)} ${x.note&&!j?`<span class="warn">${esc(x.note)}</span>`:''}</p>
    <div class="field"><label for="t${x.id}">Scene ${n+1}</label><textarea id="t${x.id}" data-k="text" dir="auto" style="min-height:84px">${esc(x.text)}</textarea><span class="ar">عدّل الوصف ثم اضغط Redo.</span></div>
    <div class="field"><label for="o${x.id}">Outfit in this scene</label><textarea id="o${x.id}" data-k="outfit" style="min-height:64px" placeholder="Sara: long red winter coat, black boots">${esc(x.outfit||'')}</textarea><span class="ar">لو تبي لبس مختلف في هذا المشهد بس، اكتب اسم الشخصية ثم اللبس بالإنجليزي واضغط Redo. لو تركتها فاضية يبقى اللبس الأصلي. نفس الكلام في مشهد ثاني يرجّع نفس اللبس.</span></div>
@@ -222,6 +228,7 @@ $('storyOpen').onclick=async e=>{const b=e.target.closest('button');if(!b)return
   if('close'in d){openStory=null;draw();scrollTo(0,0);return}
   if('export'in d)return comic(S.stories.find(x=>x.id==openStory));
   if('redo'in d)await api(base,{redo:true,text:v('text'),shot:v('shot'),outfit:v('outfit'),caption:v('caption'),speech:v('speech')});
+  if('page'in d)await api(`stories/${openStory}/pages/${d.page}`,{});
   if('bigger'in d)await api(base,{bigger:true});
   if(d.fix)await api(base+'/fix',{what:d.fix});
   if('rmscene'in d){if(!confirm('Delete this scene?'))return;await api(base,null,'DELETE')}
@@ -230,7 +237,7 @@ $('storyOpen').onclick=async e=>{const b=e.target.closest('button');if(!b)return
   document.activeElement.blur();refresh()};
 $('storyList').onclick=e=>{const o=e.target.closest('[data-open]');if(o){openStory=o.dataset.open;draw();scrollTo(0,0)}};
 
-press($('storyGo'),async()=>{const s=await api('stories',{title:$('storyTitle').value,text:$('storyText').value,characters:[...cast.story],...opts('story')});$('storyText').value=$('storyTitle').value='';openStory=s.id;await refresh();scrollTo(0,0)});
+press($('storyGo'),async()=>{const s=await api('stories',{title:$('storyTitle').value,text:$('storyText').value,characters:[...cast.story],oneshot:!!$('storyMode').value,...opts('story')});$('storyText').value=$('storyTitle').value='';openStory=s.id;await refresh();scrollTo(0,0)});
 press($('imgGo'),async()=>{await api('image',{prompt:$('imgText').value,outfit:$('imgOutfit').value,characters:[...cast.img],pose,...opts('img')});toast('Started. The picture will appear below.');refresh()});
 $('imgCards').onclick=async e=>{const d=e.target.closest('button')?.dataset;if(!d)return;
   if(d.big)await api(`images/${d.big}/bigger`,{});
@@ -274,11 +281,12 @@ function wrapText(g,t,w){const out=[];let l='';for(const x of t.split(/\s+/).fil
 function layout(cells){ // rows of one wide panel or two tall ones, then pages of about 9:16
   const W=1600,G=14,H=2844,half=(W-3*G)/2,rows=[];
   for(let i=0;i<cells.length;){const a=cells[i],b=cells[i+1];
+    if(a.page!=null){const c=cells.slice(i,i+2).filter(b=>b.page===a.page&&b.row===a.row);rows.push({c,page:a.page,h:c.length>1?half*(c[0].cell+c[1].cell)/2:(W-2*G)*Math.min(a.cell,.7)});i+=c.length;continue} // drawn as one page: keep its own rows
     if(a.wide||!b||b.wide){rows.push({c:[a],h:(W-2*G)*(a.wide?.7:.85)});i++}else{rows.push({c:[a,b],h:half*1.1});i+=2}}
   const pages=[];let p=[],y=G;
-  for(const r of rows){if(p.length&&y+r.h+G>H*1.08){pages.push(p);p=[];y=G}p.push(r);y+=r.h+G}
+  for(const r of rows){if(p.length&&(y+r.h+G>H*1.08||r.page!==p[0].page)){pages.push(p);p=[];y=G}p.push(r);y+=r.h+G}
   if(p.length)pages.push(p);
-  return pages.map(p=>{const sum=p.reduce((a,r)=>a+r.h,0),k=(H-G*(p.length+1))/sum,z=k<1.3?k:1;let y=G;
+  return pages.map(p=>{const sum=p.reduce((a,r)=>a+r.h,0),k=(H-G*(p.length+1))/sum,z=k<1.3&&p[0].page==null?k:1;let y=G;
     const out=p.flatMap(r=>{const h=r.h*z,w=(W-G*(r.c.length+1))/r.c.length,o=r.c.map((c,i)=>({...c,x:G+i*(w+G),y,w,h}));y+=h+G;return o});return{W,H:y,panels:out}})}
 function drawPanel(g,a){
   const {pic,x,y,w,h}=a,k=Math.max(w/pic.width,h/pic.height),sw=w/k,sh=h/k,F=(a.faces||[]).map(f=>[f[0]*pic.width,f[1]*pic.height,f[2]*pic.width,f[3]*pic.height]);
@@ -311,7 +319,7 @@ function showPage(n){pageAt=n;const s=pages[n];$('viewPic').src=$('viewSave').hr
 async function comic(s){
   const list=s.scenes.filter(x=>x.image);if(!list.length)return toast('No scenes are ready yet');
   const pics=await Promise.all(list.map(x=>new Promise((ok,no)=>{const i=new Image;i.onload=()=>ok(i);i.onerror=no;i.src=x.image})));
-  const cells=list.map((x,i)=>({pic:pics[i],wide:pics[i].width>pics[i].height*1.15,faces:x.faces,caption:x.caption||'',speech:(x.speech||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{
+  const cells=list.map((x,i)=>({pic:pics[i],page:x.cell?x.page:null,row:x.row,cell:x.cell,wide:pics[i].width>pics[i].height*1.15,faces:x.faces,caption:x.caption||'',speech:(x.speech||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{
     const who=S.characters.find(c=>l.toLowerCase().startsWith(c.name.toLowerCase()+':')),at=who&&x.order?x.order.indexOf(who.id):-1;return{text:who?l.slice(who.name.length+1).trim():l,face:at>=0?at:who?-1:0}}).filter(l=>l.text)}));
   pages.forEach(p=>URL.revokeObjectURL(p.url));pages=[];
   for(const p of layout(cells)){const c=document.createElement('canvas'),g=c.getContext('2d');c.width=p.W;c.height=p.H;g.fillStyle='#fff';g.fillRect(0,0,p.W,p.H);p.panels.forEach(a=>drawPanel(g,a));
